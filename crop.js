@@ -1,109 +1,158 @@
-// Direct-manipulation crop: a finger drags the photo, a pinch sets the zoom.
-// Settings store cropX and cropY as a 0-100 percentage of the pan range, the same
-// numbers cover() reads, so the gesture and the renderer cannot drift apart.
+import { cropRect } from './core.js';
 
-export const ZOOM_MIN = 100;
-export const ZOOM_MAX = 300;
-
+const MIN_ZOOM = 100;
+const MAX_ZOOM = 300;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const zoomFactor = zoom => clamp(Number(zoom) || ZOOM_MIN, ZOOM_MIN, ZOOM_MAX) / 100;
 
-// Screen pixels a finger travels to cross the whole photo at this zoom.
-export function panRange(viewPx, zoom) {
-  const factor = zoomFactor(zoom);
-  return Math.max(0, viewPx * (1 - 1 / factor));
-}
-
-// A drag to the right moves the photo right, so the visible window moves left.
-export function panPercent(percent, deltaPx, viewPx, zoom) {
-  const range = panRange(viewPx, zoom);
-  if (range < 1) return clamp(Number(percent) || 0, 0, 100);
-  return clamp((Number(percent) || 0) - (deltaPx / range) * 100, 0, 100);
-}
-
-export function pinchZoom(startZoom, scale) {
-  if (!Number.isFinite(scale) || scale <= 0) return clamp(Number(startZoom) || ZOOM_MIN, ZOOM_MIN, ZOOM_MAX);
-  return clamp((Number(startZoom) || ZOOM_MIN) * scale, ZOOM_MIN, ZOOM_MAX);
-}
-
-export function createCropGesture({ element, measure, read, write, isEnabled = () => true }) {
-  if (!element) return { destroy() {} };
-  const pointers = new Map();
-  let mode = null;
-  let last = null;
-  let pinchStart = 0;
-  let zoomStart = ZOOM_MIN;
-
-  const distance = () => {
-    const [a, b] = [...pointers.values()];
-    return Math.hypot(a.x - b.x, a.y - b.y);
-  };
-
-  const onDown = event => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if (!isEnabled()) return;
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    try { element.setPointerCapture?.(event.pointerId); } catch { /* A synthetic pointer has nothing to capture. */ }
-    if (pointers.size === 1) {
-      mode = 'pan';
-      last = { x: event.clientX, y: event.clientY };
-    } else if (pointers.size === 2) {
-      mode = 'pinch';
-      pinchStart = distance();
-      zoomStart = read().cropZoom ?? ZOOM_MIN;
-    }
-  };
-
-  const onMove = event => {
-    if (!pointers.has(event.pointerId) || !mode) return;
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-
-    if (mode === 'pinch' && pointers.size === 2) {
-      write({ ...read(), cropZoom: pinchZoom(zoomStart, distance() / Math.max(1, pinchStart)) }, false);
-      return;
-    }
-    if (mode !== 'pan' || !last) return;
-    const box = measure?.() || element.getBoundingClientRect();
-    const dx = event.clientX - last.x;
-    const dy = event.clientY - last.y;
-    last = { x: event.clientX, y: event.clientY };
-    const state = read();
-    const next = {
-      ...state,
-      cropX: panPercent(state.cropX, dx, box.width, state.cropZoom),
-      cropY: panPercent(state.cropY, dy, box.height, state.cropZoom),
-    };
-    if (next.cropX !== state.cropX || next.cropY !== state.cropY) write(next, false);
-  };
-
-  const release = event => {
-    if (!pointers.has(event.pointerId)) return;
-    pointers.delete(event.pointerId);
-    if (pointers.size === 0) {
-      const moved = mode !== null;
-      mode = null;
-      last = null;
-      pinchStart = 0;
-      if (moved) write(read(), true);
-      return;
-    }
-    // Lifting one finger after a pinch continues as a pan from the finger that stayed.
-    mode = 'pan';
-    const [only] = [...pointers.values()];
-    last = { x: only.x, y: only.y };
-  };
-
-  element.addEventListener('pointerdown', onDown);
-  element.addEventListener('pointermove', onMove);
-  element.addEventListener('pointerup', release);
-  element.addEventListener('pointercancel', release);
-
+export function cropArea(width, height, ratio, settings) {
+  const base = cropRect(width, height, ratio);
+  const zoom = clamp(settings?.cropZoom ?? MIN_ZOOM, MIN_ZOOM, MAX_ZOOM) / 100;
+  const cropWidth = base.width / zoom;
+  const cropHeight = base.height / zoom;
   return {
-    destroy() {
-      element.removeEventListener('pointerdown', onDown);
-      element.removeEventListener('pointermove', onMove);
-      element.removeEventListener('pointerup', release);
-      element.removeEventListener('pointercancel', release);
-    },
+    x: (width - cropWidth) * clamp(settings?.cropX ?? 50, 0, 100) / 100,
+    y: (height - cropHeight) * clamp(settings?.cropY ?? 50, 0, 100) / 100,
+    width: cropWidth,
+    height: cropHeight,
+  };
+}
+
+export function moveCrop(area, dx, dy, width, height) {
+  return {
+    ...area,
+    x: clamp(area.x + dx, 0, width - area.width),
+    y: clamp(area.y + dy, 0, height - area.height),
+  };
+}
+
+export function resizeCrop(area, dx, dy, corner, width, height, baseWidth) {
+  const fromLeft = corner.endsWith('w');
+  const fromTop = corner.startsWith('n');
+  const anchorX = fromLeft ? area.x + area.width : area.x;
+  const anchorY = fromTop ? area.y + area.height : area.y;
+  const ratio = area.width / area.height;
+  const projected = ((fromLeft ? -dx : dx) + (fromTop ? -dy : dy) / ratio) / (1 + 1 / ratio ** 2);
+  const maxWidth = Math.min(baseWidth, fromLeft ? anchorX : width - anchorX,
+    (fromTop ? anchorY : height - anchorY) * ratio);
+  const nextWidth = clamp(area.width + projected, baseWidth / (MAX_ZOOM / MIN_ZOOM), maxWidth);
+  const nextHeight = nextWidth / ratio;
+  return {
+    x: fromLeft ? anchorX - nextWidth : anchorX,
+    y: fromTop ? anchorY - nextHeight : anchorY,
+    width: nextWidth,
+    height: nextHeight,
+  };
+}
+
+export function cropSettings(area, width, height, baseWidth) {
+  const percent = (offset, range) => range < 1e-7 ? 50 : clamp(100 * offset / range, 0, 100);
+  return {
+    cropX: percent(area.x, width - area.width),
+    cropY: percent(area.y, height - area.height),
+    cropZoom: clamp(MIN_ZOOM * baseWidth / area.width, MIN_ZOOM, MAX_ZOOM),
+  };
+}
+
+export function createCropEditor({ dialog, ratios }) {
+  const find = selector => dialog.querySelector(selector);
+  const stage = find('.crop-stage');
+  const surface = find('.crop-surface');
+  const canvas = find('canvas');
+  const selection = find('.crop-selection');
+  const ratio = find('select');
+  const zoom = find('input');
+  let area, bounds, apply, gesture;
+  const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  for (const option of ratios) ratio.add(new Option(option.textContent, option.value));
+
+  const base = () => cropRect(canvas.width, canvas.height, bounds(ratio.value));
+  const settings = () => cropSettings(area, canvas.width, canvas.height, base().width);
+  function draw() {
+    selection.style.left = (100 * area.x / canvas.width) + '%';
+    selection.style.top = (100 * area.y / canvas.height) + '%';
+    selection.style.width = (100 * area.width / canvas.width) + '%';
+    selection.style.height = (100 * area.height / canvas.height) + '%';
+    zoom.value = Math.round(settings().cropZoom);
+    zoom.setAttribute('aria-valuetext', zoom.value + '%');
+  }
+  const observer = new ResizeObserver(() => {
+    const scale = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+    surface.style.width = (canvas.width * scale) + 'px';
+    surface.style.height = (canvas.height * scale) + 'px';
+  });
+
+  ratio.addEventListener('change', () => {
+    const previous = area;
+    const zoomValue = Number(zoom.value);
+    area = cropArea(canvas.width, canvas.height, bounds(ratio.value), { cropZoom: zoomValue });
+    area = moveCrop(area, (previous.width - area.width) / 2 + previous.x - area.x,
+      (previous.height - area.height) / 2 + previous.y - area.y, canvas.width, canvas.height);
+    draw();
+  });
+  zoom.addEventListener('input', () => {
+    const previous = area;
+    area = cropArea(canvas.width, canvas.height, bounds(ratio.value), { cropZoom: Number(zoom.value) });
+    area = moveCrop(area, (previous.width - area.width) / 2 + previous.x - area.x,
+      (previous.height - area.height) / 2 + previous.y - area.y, canvas.width, canvas.height);
+    draw();
+  });
+  selection.addEventListener('keydown', event => {
+    const direction = directions[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const [dx, dy] = direction;
+    const step = event.shiftKey ? 0.05 : 0.01;
+    area = moveCrop(area, dx * canvas.width * step, dy * canvas.height * step, canvas.width, canvas.height);
+    draw();
+  });
+  surface.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || gesture) return;
+    const box = surface.getBoundingClientRect();
+    if (event.target === canvas) {
+      area = moveCrop(area, (event.clientX - box.x) * canvas.width / box.width - area.x - area.width / 2,
+        (event.clientY - box.y) * canvas.height / box.height - area.y - area.height / 2, canvas.width, canvas.height);
+      draw();
+    }
+    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, area,
+      scaleX: canvas.width / box.width, scaleY: canvas.height / box.height, corner: event.target.dataset.corner };
+    surface.setPointerCapture(event.pointerId);
+  });
+  surface.addEventListener('pointermove', event => {
+    if (event.pointerId !== gesture?.id) return;
+    const dx = (event.clientX - gesture.x) * gesture.scaleX;
+    const dy = (event.clientY - gesture.y) * gesture.scaleY;
+    area = gesture.corner
+      ? resizeCrop(gesture.area, dx, dy, gesture.corner, canvas.width, canvas.height, base().width)
+      : moveCrop(gesture.area, dx, dy, canvas.width, canvas.height);
+    draw();
+  });
+  surface.addEventListener('lostpointercapture', () => { gesture = null; });
+  find('#reset-crop').addEventListener('click', () => {
+    area = cropArea(canvas.width, canvas.height, bounds(ratio.value));
+    draw();
+  });
+  find('#crop-cancel').addEventListener('click', () => dialog.close());
+  find('#crop-apply').addEventListener('click', () => {
+    apply({ ...settings(), ratio: ratio.value });
+    dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    observer.disconnect();
+    gesture = null;
+    canvas.width = canvas.height = 1;
+  });
+
+  return (source, current, aspectRatio, onApply) => {
+    bounds = aspectRatio;
+    apply = onApply;
+    ratio.value = current.ratio;
+    canvas.width = source.width;
+    canvas.height = source.height;
+    canvas.getContext('2d').drawImage(source, 0, 0);
+    area = cropArea(canvas.width, canvas.height, bounds(ratio.value), current);
+    draw();
+    dialog.showModal();
+    observer.observe(stage);
+    selection.focus();
   };
 }

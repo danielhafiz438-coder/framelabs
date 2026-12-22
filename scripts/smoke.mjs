@@ -4,7 +4,7 @@ import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 
 const server=spawn(process.execPath,['scripts/serve.mjs','--dist'],{stdio:'ignore'});
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,executablePath:process.env.FRAMELABS_BROWSER});
 const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,acceptDownloads:true});
 const errors=[];
 page.on('pageerror',e=>errors.push(e.message));
@@ -50,9 +50,8 @@ try{
   await page.locator('#settings-toggle').click();
   assert.equal(await bodyHas('sheet-open'),true);
   assert.equal(await page.locator('#settings').isVisible(),true);
-  assert.equal(await page.locator('.crop-hint p').count(),0,'No instruction paragraph left in the sheet');
-  assert.equal(await page.locator('#reset-crop').isVisible(),true);
-  assert.equal(await page.locator('#ratio').isVisible(),true,'Aspect ratio stays an essential');
+  assert.equal(await page.locator('#open-crop').isVisible(),true);
+  assert.equal(await page.locator('#ratio-options').isVisible(),true,'Aspect ratio stays an essential');
   assert.equal(await page.locator('#padding').isVisible(),true,'Frame thickness stays an essential');
   assert.equal(await page.locator('#frame-palette').isVisible(),true,'Frame colour stays an essential');
   assert.equal(await page.locator('#blur').isVisible(),false,'Blur sits under Lanjutan');
@@ -63,7 +62,6 @@ try{
   assert.equal(await page.locator('#blur').isVisible(),true,'Lanjutan reveals the rest');
   assert.equal(await page.locator('.settings-section').count(),5);
   assert.ok(await sheetHeight()>short,'Expanded sheet is taller');
-  await page.locator('#cropX,#cropY,#cropZoom').count().then(count=>assert.equal(count,0,'Crop is gesture driven'));
   await page.keyboard.press('Escape');
   assert.equal(await bodyHas('sheet-open'),false);
 
@@ -120,6 +118,9 @@ try{
   await page.waitForFunction(()=>document.querySelector('#v3-selection').hidden&&window.FrameLabsV3.activeIndex>=0,{timeout:30000});
   assert.equal(await page.locator('.v3-scope').evaluate(el=>el.hidden),false,'A real batch shows the edit scope');
   assert.equal(await page.locator('#batch-focus-bar').isVisible(),true,'A real batch keeps the stepper bar');
+  const stepper=await page.locator('#batch-focus-bar').boundingBox();
+  const exportDisc=await page.locator('.dock-disc').boundingBox();
+  assert.ok(stepper.y+stepper.height<=exportDisc.y+1,'The raised export disc clears the stepper');
 
   // The focused photo is copied to storage, and that copy carries a ten minute deadline.
   await page.waitForFunction(()=>/Salinan sementara · \d+:\d{2}$/.test(document.querySelector('#save-state').textContent),undefined,{timeout:10000});
@@ -128,57 +129,53 @@ try{
   assert.ok(remaining>9*60*1000&&remaining<=10*60*1000,`deadline should be about ten minutes, got ${remaining}`);
   await page.screenshot({path:'artifacts/v3-editor.png'});
 
-  // A pinch on the canvas zooms the crop without any slider.
+  // Touch moves a crop corner, and cancelling leaves the applied preview untouched.
   const hash=()=>page.evaluate(()=>{
     const c=document.getElementById('preview'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
     let h=0;for(let i=0;i<d.length;i+=4*997)h=(h*31+d[i]+d[i+1]*3+d[i+2]*7)>>>0;return h;
   });
   const before=await hash();
-  await page.locator('#drop-zone').evaluate(el=>{
-    const r=el.getBoundingClientRect(),cx=Math.round(r.x+r.width/2),cy=Math.round(r.y+r.height/2);
-    const ev=(t,id,x,y)=>el.dispatchEvent(new PointerEvent(t,{pointerId:id,clientX:x,clientY:y,bubbles:true,pointerType:'touch'}));
-    ev('pointerdown',1,cx-40,cy);ev('pointerdown',2,cx+40,cy);
-    ev('pointermove',1,cx-90,cy);ev('pointermove',2,cx+90,cy);
-    ev('pointerup',1,cx-90,cy);ev('pointerup',2,cx+90,cy);
-  });
-  await page.waitForFunction(()=>{
-    const t=window.FrameLabsV3.template;
-    return Number((JSON.parse(localStorage.getItem('framelabs.project.v1')||'{}').styles?.[t]?.cropZoom)||100)>150;
-  },undefined,{timeout:8000});
-  await page.waitForFunction(h=>{
-    const c=document.getElementById('preview'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-    let r=0;for(let i=0;i<d.length;i+=4*997)r=(r*31+d[i]+d[i+1]*3+d[i+2]*7)>>>0;return r!==h;
-  },before,{timeout:6000});
-  assert.ok(await activeZoom()>150);
-
-  // A mouse zooms the same crop with the wheel, the badge reports it, and a double tap resets.
-  assert.equal(await page.locator('#zoom-badge').isVisible(),true,'Zoom badge appears above 100 percent');
-  const stage=await page.locator('#drop-zone').boundingBox();
-  await page.mouse.move(stage.x+stage.width/2,stage.y+stage.height/2);
-  await page.mouse.wheel(0,-260);
-  await page.waitForFunction(()=>{
-    const t=window.FrameLabsV3.template;
-    return Number((JSON.parse(localStorage.getItem('framelabs.project.v1')||'{}').styles?.[t]?.cropZoom)||100)>225;
-  },undefined,{timeout:6000});
-  await page.locator('#drop-zone').dblclick();
-  await page.waitForFunction(()=>{
-    const t=window.FrameLabsV3.template;
-    return Number(JSON.parse(localStorage.getItem('framelabs.project.v1')||'{}').styles?.[t]?.cropZoom)===100;
-  },undefined,{timeout:6000});
-  assert.equal(await page.locator('#zoom-badge').isVisible(),false,'Badge hides at 100 percent');
-
-  // Per-photo overrides stay isolated, and Cancel discards them.
   await page.locator('#settings-toggle').click();
+  const cropDialog=page.locator('#crop-editor');
+  const openCrop=async()=>{
+    await page.locator('#open-crop').click();
+    await cropDialog.waitFor();
+    await page.waitForFunction(()=>document.querySelector('.crop-surface').clientWidth>100);
+  };
+  await openCrop();
+  const handle=page.locator('[data-corner="se"]');
+  const touch=await page.context().newCDPSession(page);
+  async function dragCornerWithTouch(){
+    const box=await handle.boundingBox(), x=box.x+box.width*.7, y=box.y+box.height*.7;
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-75,y:y-50}]});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  await dragCornerWithTouch();
+  assert.ok(Number(await page.locator('#crop-zoom').inputValue())>110);
+  await page.locator('#crop-cancel').click();
+  await cropDialog.waitFor({state:'hidden'});
+  assert.equal(await hash(),before);
+
+  await openCrop();
+  await dragCornerWithTouch();
+  await page.screenshot({path:'artifacts/v3-crop-mobile.png'});
+  await page.locator('#crop-apply').click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('framelabs.project.v1')).styles.soft.cropZoom>110);
+  assert.notEqual(await hash(),before);
+  assert.ok(await activeZoom()>110);
+
+  // Applying a crop to one photo leaves the global crop and other photos intact.
   await openAdvanced();
   await page.locator('#v3-individual').click();
   await page.locator('#caption').fill('Special food shot');
-  await page.waitForFunction(()=>window.FrameLabsV3.items[window.FrameLabsV3.activeIndex].overrides.caption==='Special food shot');
+  await openCrop();
   await page.locator('#reset-crop').click();
-  await page.waitForFunction(()=>{
-    const t=window.FrameLabsV3.template;
-    return Number(JSON.parse(localStorage.getItem('framelabs.project.v1')||'{}').styles?.[t]?.cropZoom)===100;
-  },undefined,{timeout:6000});
-  assert.equal(await activeZoom(),100,'Reset crop restores the frame');
+  await page.locator('#crop-apply').click();
+  const overrides=await page.evaluate(()=>FrameLabsV3.items[FrameLabsV3.activeIndex].overrides);
+  assert.equal(overrides.caption,'Special food shot');
+  assert.equal(overrides.cropZoom,100);
+  assert.ok(await activeZoom()>110);
   await page.locator('#v3-global').click();
 
   // Export one PNG from the top bar, then the ZIP from the sheet.
@@ -263,13 +260,110 @@ try{
   await tabletPage.locator('#settings-toggle').click();
   await tabletPage.waitForFunction(()=>document.body.classList.contains('sheet-open'));
   assert.equal(await tabletPage.locator('#settings').isVisible(),true,'Tablet opens the sheet');
-  assert.equal(await tabletPage.locator('.preview-panel').evaluate(el=>el.inert),true,'An open sheet takes the pointer');
+  assert.equal(await tabletPage.locator('.preview-panel').evaluate(el=>el.inert),false,'An open sheet keeps the canvas interactive');
   assert.equal(await tabletPage.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0,'No horizontal overflow on tablet');
   await tabletPage.screenshot({path:'artifacts/v3-tablet.png'});
   await desktopPage.close();await tabletPage.close();
 
+  for(const [width,height] of [[320,568],[390,844],[844,390]]){
+    const mobile=await browser.newPage({viewport:{width,height},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+    mobile.on('pageerror',e=>errors.push('mobile: '+e.message));
+    await mobile.goto('http://127.0.0.1:4173/');
+    await mobile.waitForFunction(()=>document.documentElement.dataset.ready==='true');
+    await mobile.locator('#settings-toggle').click();
+    for(const expanded of [false,true]){
+      if(expanded)await mobile.locator('#advanced > summary').click();
+      const canvas=await mobile.locator('#preview').boundingBox();
+      const panel=await mobile.locator('#settings-sheet').boundingBox();
+      assert.ok(canvas.height>=48, `Photo shrank to ${canvas.height}px at ${width}×${height}`);
+      assert.ok(canvas.y+canvas.height<=panel.y+1,'The panel must not cover the canvas');
+      assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),width);
+    }
+    await mobile.close();
+  }
+
+  const editor=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'});
+  editor.on('pageerror',e=>errors.push('regression: '+e.message));
+  await editor.goto('http://127.0.0.1:4173/');
+  await editor.waitForFunction(()=>document.documentElement.dataset.ready==='true');
+  const editorPhoto=editor.locator('#photo-input');
+  const alert=editor.locator('#error');
+  const waitName=name=>editor.waitForFunction(value=>document.querySelector('#photo-name').textContent.includes(value),name);
+  const corrupt={name:'broken.png',mimeType:'image/png',buffer:Buffer.from('not a PNG')};
+  const rejected={...corrupt,name:'broken.txt',mimeType:'text/plain'};
+  for(const bad of [rejected,corrupt]){
+    await editorPhoto.setInputFiles(bad);
+    await editor.waitForFunction(name=>document.querySelector('#error').textContent.includes(name),bad.name);
+    assert.equal(await alert.isVisible(),true);
+    assert.equal(await editor.locator('#download').isDisabled(),true,'Failed import must not export the demo');
+  }
+  await editorPhoto.setInputFiles(files[0]);
+  await waitName(files[0].name);
+  assert.equal(await editor.locator('#download').isEnabled(),true);
+  assert.equal(await editor.locator('#v3-selection').isHidden(),true,'A valid retry opens directly');
+
+  await editorPhoto.setInputFiles([corrupt,files[1]]);
+  const review=editor.getByRole('dialog',{name:'Semak pilihan foto'});
+  await review.waitFor();
+  for(const key of ['Tab','Shift+Tab']){
+    for(let i=0;i<16;i++){
+      await editor.keyboard.press(key);
+      assert.equal(await editor.evaluate(()=>{
+        const focused=document.activeElement;
+        return focused===document.body||document.querySelector('#v3-selection').contains(focused);
+      }),true,'Focus must stay inside the photo review');
+    }
+  }
+  await editor.getByRole('button',{name:'Pratonton',exact:true}).click();
+  assert.equal(await editor.evaluate(()=>document.activeElement.id),'v3-peek-back');
+  await editor.keyboard.press('Escape');
+  assert.equal(await editor.evaluate(()=>document.activeElement.id),'v3-peek');
+  await editor.getByRole('button',{name:'Selesai'}).click();
+  await review.waitFor({state:'hidden'});
+  await editor.locator('#batch-next').click();
+  await waitName(files[1].name);
+  assert.match(await editor.locator('#photo-name').textContent(),/^3\/3 /);
+  await editor.locator('#batch-prev').click();
+  await waitName(files[0].name);
+
+  await editor.locator('#dock-batch').click();
+  await review.waitFor();
+  await editor.keyboard.press('Escape');
+  await review.waitFor({state:'hidden'});
+  assert.equal(await editor.evaluate(()=>document.activeElement.id),'dock-batch');
+  await editor.getByRole('button',{name:'4:5',exact:true}).click();
+  assert.equal(await editor.getByRole('button',{name:'4:5',exact:true}).getAttribute('aria-pressed'),'true');
+  await editor.locator('#open-crop').click();
+  const cropBox=editor.locator('.crop-selection');
+  await cropBox.waitFor();
+  await editor.waitForFunction(()=>document.querySelector('.crop-surface').clientWidth>100);
+  await editor.locator('#crop-ratio').selectOption('1:1');
+  const corner=await editor.locator('[data-corner="nw"]').boundingBox();
+  const x=corner.x+12,y=corner.y+12;
+  await editor.mouse.move(x,y);
+  await editor.mouse.down();
+  await editor.mouse.move(x+56,y+56,{steps:5});
+  await editor.mouse.up();
+  const cropZoom=editor.locator('#crop-zoom');
+  assert.ok(Number(await cropZoom.inputValue())>110,'A dragged corner shrinks the crop rectangle');
+  const beforeMove=await cropBox.evaluate(el=>el.style.left);
+  await cropBox.press('ArrowLeft');
+  assert.notEqual(await cropBox.evaluate(el=>el.style.left),beforeMove);
+  await editor.screenshot({path:'artifacts/v3-crop-desktop.png'});
+  await editor.locator('#crop-apply').click();
+  await editor.waitForFunction(()=>JSON.parse(localStorage.getItem('framelabs.project.v1')).styles.soft.ratio==='1:1');
+  assert.equal(await editor.getByRole('button',{name:'1:1',exact:true}).getAttribute('aria-pressed'),'true');
+  await editor.locator('#open-crop').click();
+  assert.ok(Number(await cropZoom.inputValue())>110,'Applied crop reopens at the same zoom');
+  await editor.locator('#reset-crop').click();
+  assert.equal(await cropZoom.inputValue(),'100');
+  await editor.keyboard.press('Escape');
+  assert.equal(await editor.locator('#crop-editor').isHidden(),true);
+  assert.equal(await editor.evaluate(()=>document.activeElement.id),'open-crop');
+  await editor.close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS v3.8 one frame switcher, a five slot dock with the export disc in the middle, a short sheet that parks above it, and ten minute photo copies');
+  console.log('PASS FrameLabs editor, mobile and desktop layout, import recovery, dialog focus, crop controls, and export');
 }finally{
   await page.close();await browser.close();server.kill('SIGTERM');
 }

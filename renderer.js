@@ -1,4 +1,5 @@
-import { layoutFor, cropRect } from './core.js';
+import { layoutFor } from './core.js';
+import { cropArea } from './crop.js';
 
 const blurCache = new WeakMap();
 const tintCache = new WeakMap();
@@ -22,12 +23,8 @@ function roundedPath(ctx,x,y,w,h,r,begin=true) {
 }
 function cover(ctx,img,x,y,w,h,settings) {
   const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
-  const base=cropRect(iw,ih,w/h), zoom=Math.max(1,Math.min(3,(settings?.cropZoom||100)/100));
-  const sw=base.width/zoom,sh=base.height/zoom;
-  const fx=Math.max(0,Math.min(1,(settings?.cropX??50)/100));
-  const fy=Math.max(0,Math.min(1,(settings?.cropY??50)/100));
-  const sx=(iw-sw)*fx,sy=(ih-sh)*fy;
-  ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);
+  const area=cropArea(iw,ih,w/h,settings);
+  ctx.drawImage(img,area.x,area.y,area.width,area.height,x,y,w,h);
 }
 // A small separable blur keeps exported backgrounds consistent on Safari, including versions without Canvas filter.
 function boxBlur(data,w,h,radius) {

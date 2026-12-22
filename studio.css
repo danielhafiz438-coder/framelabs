@@ -5,7 +5,7 @@
    bubble as the dock. */
 .frame-switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;width:100%;max-width:440px;
   padding:3px;border-radius:999px;background:rgba(255,255,255,.045);border:1px solid var(--hairline)}
-.frame-switch button{min-width:0;min-height:34px;padding:0 8px;border-radius:999px;color:var(--muted);font-size:12.5px;
+.frame-switch button{min-width:0;min-height:44px;padding:0 8px;border-radius:999px;color:var(--muted);font-size:12.5px;
   font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   transition:color .2s var(--ease),background .2s var(--ease)}
 .frame-switch button.active{background:rgba(231,187,121,.15);color:var(--accent);font-weight:600}
@@ -13,11 +13,53 @@
   color:var(--text);font-size:11px;font-variant-numeric:tabular-nums;pointer-events:none}
 
 /* Crop: a compact right-aligned row under the section label. */
-.crop-hint{display:flex;align-items:center;justify-content:flex-end;margin:-4px 0 0}
-.crop-hint .text-button{min-height:32px;color:var(--accent);white-space:nowrap;font-size:13px}
+.ratio-options{display:flex;gap:4px;margin:0 -4px 6px;padding:4px;overflow-x:auto}
+.ratio-options button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  min-width:44px;min-height:50px;padding:3px;border-radius:9px;color:var(--muted);font-size:12px}
+.ratio-options button[aria-pressed="true"]{color:var(--accent);background:rgba(231,187,121,.12)}
+.ratio-shape{height:16px;display:grid;place-items:center}
+.ratio-shape::before{content:"";display:block;width:var(--ratio-width);height:var(--ratio-height);
+  border:1px solid currentColor;border-radius:2px}
+.crop-launch{width:100%;min-height:44px;border-top:1px solid var(--hairline);margin-top:8px;
+  text-align:left;font-weight:600;font-size:15px}
+.crop-launch:hover{color:var(--accent)}
+#crop-editor{width:min(760px,calc(100% - 24px));height:min(800px,calc(100dvh - 24px));
+  max-width:none;max-height:none;padding:10px 14px 14px;background:var(--surface);overflow:hidden}
+#crop-editor[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:8px}
+.crop-header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.crop-header h2{margin:0;text-align:center;font-size:17px}
+.crop-header #crop-cancel{justify-self:start}
+.crop-header #crop-apply{min-height:44px;justify-self:end}
+.crop-stage{min-width:0;min-height:0;display:grid;place-items:center;overflow:hidden;background:var(--stage);border-radius:var(--r-m)}
+.crop-surface{position:relative;touch-action:none;overflow:hidden;user-select:none}
+.crop-surface canvas{display:block;width:100%;height:100%;cursor:crosshair}
+.crop-selection{position:absolute;border:1px solid #f2f2ee;box-shadow:0 0 0 100vmax rgba(0,0,0,.6);
+  cursor:move;background:
+    linear-gradient(to right,transparent calc(33.33% - .5px),#f2f2ee80 33.33%,transparent calc(33.33% + .5px),
+      transparent calc(66.67% - .5px),#f2f2ee80 66.67%,transparent calc(66.67% + .5px)),
+    linear-gradient(to bottom,transparent calc(33.33% - .5px),#f2f2ee80 33.33%,transparent calc(33.33% + .5px),
+      transparent calc(66.67% - .5px),#f2f2ee80 66.67%,transparent calc(66.67% + .5px))}
+.crop-selection:focus-visible{outline-offset:-3px}
+.crop-handle{position:absolute;width:min(44px,45%);height:min(44px,45%);color:var(--accent)}
+.crop-handle::after{content:"";position:absolute;width:16px;height:16px;border:3px solid currentColor}
+.crop-handle[data-corner="nw"]{top:-1px;left:-1px;cursor:nwse-resize}
+.crop-handle[data-corner="ne"]{top:-1px;right:-1px;cursor:nesw-resize}
+.crop-handle[data-corner="sw"]{bottom:-1px;left:-1px;cursor:nesw-resize}
+.crop-handle[data-corner="se"]{bottom:-1px;right:-1px;cursor:nwse-resize}
+.crop-handle[data-corner="nw"]::after{top:0;left:0;border-right:0;border-bottom:0}
+.crop-handle[data-corner="ne"]::after{top:0;right:0;border-left:0;border-bottom:0}
+.crop-handle[data-corner="sw"]::after{bottom:0;left:0;border-right:0;border-top:0}
+.crop-handle[data-corner="se"]::after{bottom:0;right:0;border-left:0;border-top:0}
+.crop-footer #crop-help{margin:0 0 6px;font-size:12px}
+.crop-options{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.crop-options select{width:auto;min-height:44px}
+.crop-options input{min-width:44px;flex:1}
+.crop-options #reset-crop{color:var(--accent);font-size:13px}
+@media(max-width:600px){
+  #crop-editor{width:100%;height:100dvh;border:0;border-radius:0;
+    padding-top:calc(8px + env(safe-area-inset-top));padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+}
 
-/* Frame swatches */
-.frame-palette{margin:6px 0 2px}
 .palette-label{margin:10px 0 8px;font-size:13px;color:var(--muted)}
 .palette-list{display:flex;gap:12px;padding:2px 0 8px;overflow-x:auto;scrollbar-width:none}
 .palette-choice{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid rgba(255,255,255,.18);background:#ddd}
@@ -63,11 +105,10 @@ summary{display:flex;align-items:center;min-height:var(--tap);font-size:14px;col
 summary::-webkit-details-marker{display:none}
 .storage-details p{font-size:13px;line-height:1.5;color:var(--muted)}
 
-/* Batch focus bar clears the dock so the stepper never sits on top of navigation. */
-.batch-focus-bar{position:fixed;left:12px;right:12px;bottom:calc(var(--dock-h) + 20px + env(safe-area-inset-bottom));z-index:36;
-  display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--r-m);
+.batch-focus-bar{align-self:center;width:min(560px,100%);flex:none;
+  display:flex;align-items:center;gap:8px;padding:2px 6px;border-radius:var(--r-m);
   background:rgba(35,35,32,.94);border:1px solid var(--hairline);backdrop-filter:blur(16px)}
-.batch-focus-bar button{min-width:var(--tap);min-height:36px;border-radius:10px;background:var(--surface-2);font-size:18px}
+.batch-focus-bar button{min-width:var(--tap);min-height:44px;border-radius:10px;background:var(--surface-2);font-size:18px}
 .batch-focus-bar #batch-exit{min-width:0;padding:0 12px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:600}
 .batch-focus-detail{flex:1;display:flex;flex-direction:column;align-items:center;min-width:0}
 .batch-focus-detail b{font-size:13px}
@@ -76,7 +117,4 @@ summary::-webkit-details-marker{display:none}
 @media(min-width:520px){
   .batch-preview-gallery{grid-template-columns:repeat(3,minmax(0,1fr))}
   .brand-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
-}
-@media(min-width:720px){
-  .batch-focus-bar{left:50%;right:auto;transform:translateX(-50%);width:min(560px,92vw)}
 }
