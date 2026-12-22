@@ -9,7 +9,6 @@
   --r-s:10px;--r-m:14px;--r-l:26px;
   --ease:cubic-bezier(.32,.72,0,1);
   --tap:44px;
-  --sheet-height:0px;
   /* Height of the floating dock; the studio, the sheet and the toasts all clear it. */
   --dock-h:64px;
   --dock-clear:calc(var(--dock-h) + 24px + env(safe-area-inset-bottom));
@@ -54,11 +53,11 @@ a{color:inherit}
 .export-link{display:block;margin-top:10px;font-size:13px;color:var(--accent);overflow-wrap:anywhere}
 
 /* Shell */
-.studio{position:fixed;inset:0;display:flex;padding-top:calc(52px + env(safe-area-inset-top));padding-bottom:var(--dock-clear)}
+.studio{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:calc(52px + env(safe-area-inset-top));padding-bottom:var(--dock-clear)}
 .preview-panel{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;padding:0 14px}
-.preview-toolbar{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;font-size:13px;color:var(--muted)}
+.preview-toolbar{display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px;font-size:13px;color:var(--muted)}
 /* The stage is a lightbox: a greyscale lift behind the photo, no hue, so the frame keeps the eye. */
-.preview-stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;touch-action:none;overflow:hidden;border-radius:var(--r-m)}
+.preview-stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;overflow:hidden;border-radius:var(--r-m)}
 .preview-stage::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
   background:radial-gradient(115% 88% at 50% 36%,rgba(255,255,255,.05),rgba(255,255,255,0) 64%)}
 .canvas-wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
@@ -72,20 +71,30 @@ a{color:inherit}
 .preview-caption span:last-child{flex:none}
 
 /* Toast floats above the dock, so a confirmation never lands under the thumb. */
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--dock-h) + 30px + env(safe-area-inset-bottom));z-index:70;
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--dock-h) + 30px + env(safe-area-inset-bottom));z-index:70;pointer-events:none;
   max-width:min(420px,90vw);margin:0;padding:10px 16px;border-radius:var(--r-m);font-size:14px;
   background:rgba(43,43,40,.96);border:1px solid var(--hairline);backdrop-filter:blur(14px)}
 .toast-error{background:rgba(72,37,30,.97);border-color:rgba(255,157,147,.4);color:#ffe2dd;top:calc(64px + env(safe-area-inset-top));bottom:auto}
 
-/* Sheets. The sheet parks above the dock instead of under it, and the drag offset is one
-   variable so a swipe down continues into the same close curve. */
-.sheet{position:fixed;left:10px;right:10px;bottom:calc(var(--dock-h) + 16px + env(safe-area-inset-bottom));z-index:40;
-  display:flex;flex-direction:column;max-height:calc(100dvh - 76px - var(--dock-h) - 32px);padding:2px 18px 18px;
+/* On mobile, the tools take space from the preview instead of covering the photo. */
+.sheet{display:none;flex:none;width:min(620px,calc(100% - 20px));margin:8px auto 0;
+  max-height:min(43dvh,420px);padding:2px 18px 16px;
   background:var(--surface);border:1px solid var(--hairline-strong);border-radius:var(--r-l);
-  box-shadow:0 28px 70px -18px rgba(0,0,0,.75);overflow-y:auto;overscroll-behavior:contain;
-  transform:translateY(calc(101% + var(--sheet-drag,0px)));visibility:hidden;
-  transition:transform .38s var(--ease),visibility 0s linear .38s}
-body.sheet-open .inspector{transform:translateY(var(--sheet-drag,0px));visibility:visible;transition:transform .38s var(--ease),visibility 0s}
+  overflow-y:auto;overscroll-behavior:contain;
+  transform:translateY(var(--sheet-drag,0px));transition:transform .25s var(--ease)}
+@media(max-width:999px){
+  :root{--dock-clear:calc(var(--dock-h) + 46px + env(safe-area-inset-bottom))}
+  body.sheet-open .inspector{display:block}
+}
+@media(max-width:999px) and (max-height:490px){
+  .studio{padding-top:calc(40px + env(safe-area-inset-top))}
+  .topbar{height:calc(40px + env(safe-area-inset-top))}
+  :root{--dock-clear:calc(var(--dock-h) + 24px + env(safe-area-inset-bottom))}
+  body.sheet-open .inspector{max-height:30dvh}
+  .dock .dock-fab{align-self:center;margin-top:0}
+  .dock .dock-disc{width:40px;height:40px}
+  body.sheet-open .batch-focus-bar{display:none}
+}
 .inspector.sheet-dragging{transition:none}
 /* A 26px handle with a 5px bar inside it: grabbable without a hairline-wide hit area. */
 .sheet-grabber{flex:none;width:96px;height:26px;margin:0 auto;display:grid;place-items:center;touch-action:none;cursor:grab}
@@ -184,9 +193,7 @@ dialog p{margin:0 0 16px;font-size:14px;color:var(--muted);line-height:1.5}
 /* MEDIA */
 @media(min-width:720px){
   .preview-panel{padding:0 36px}
-  .sheet{left:50%;right:auto;width:min(620px,94vw);max-height:calc(100dvh - 72px - var(--dock-h) - 32px);
-    transform:translate(-50%,calc(101% + var(--sheet-drag,0px)))}
-  body.sheet-open .inspector{transform:translate(-50%,var(--sheet-drag,0px))}
+  .dock{left:50%;right:auto;width:min(620px,calc(100% - 20px));transform:translateX(-50%)}
 }
 
 /* Desktop: the inspector docks beside the photo instead of covering it. The sheet chrome
@@ -195,8 +202,8 @@ dialog p{margin:0 0 16px;font-size:14px;color:var(--muted);line-height:1.5}
 @media(min-width:1000px){
   .studio{display:grid;grid-template-columns:minmax(0,1fr) var(--panel-w)}
   .preview-panel{padding:0 clamp(24px,3vw,56px)}
-  .inspector{position:static;inset:auto;width:auto;max-height:none;height:100%;
-    transform:none;visibility:visible;border:0;border-left:1px solid var(--hairline-strong);
+  .inspector{display:block;width:auto;min-height:0;max-height:none;height:100%;margin:0;
+    transform:none;border:0;border-left:1px solid var(--hairline-strong);
     border-radius:0;box-shadow:none;padding:12px 22px calc(24px + env(safe-area-inset-bottom))}
   body.sheet-open .inspector{transform:none}
   .sheet-grabber,#sheet-close,#settings-toggle{display:none}
@@ -210,7 +217,6 @@ dialog p{margin:0 0 16px;font-size:14px;color:var(--muted);line-height:1.5}
   .dock-fab{align-self:center;margin-top:0}
   .dock-disc{width:40px;height:40px}
   .dock-disc svg{width:20px;height:20px}
-  .batch-focus-bar{left:24px;right:calc(var(--panel-w) + 24px);width:auto;transform:none}
   .toast{left:calc((100% - var(--panel-w)) / 2)}
 }
 @media(max-width:360px){

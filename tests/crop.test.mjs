@@ -1,38 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ZOOM_MIN, ZOOM_MAX, panRange, panPercent, pinchZoom } from '../crop.js';
+import { cropArea, moveCrop, resizeCrop, cropSettings } from '../crop.js';
 
-test('a photo at 100 percent zoom has no pan range', () => {
-  assert.equal(panRange(400, 100), 0);
-  assert.equal(panPercent(50, 160, 400, 100), 50);
-  assert.equal(panPercent(50, -160, 400, 100), 50);
+test('the saved crop matches the selection geometry at a non-native ratio', () => {
+  const area = cropArea(900, 600, 1, { cropX: 25, cropY: 75, cropZoom: 200 });
+  assert.deepEqual(area, { x: 150, y: 225, width: 300, height: 300 });
+  assert.deepEqual(cropSettings(area, 900, 600, 600), { cropX: 25, cropY: 75, cropZoom: 200 });
 });
 
-test('a drag across the pan range reaches both edges and the centre holds', () => {
-  const view = 400, zoom = 200;
-  assert.equal(panRange(view, zoom), 200);
-  assert.equal(panPercent(50, 100, view, zoom), 0);
-  assert.equal(panPercent(50, -100, view, zoom), 100);
-  assert.equal(panPercent(50, 0, view, zoom), 50);
+test('the default crop centres a portrait selection inside a landscape photo', () => {
+  const area = cropArea(900, 600, 0.8);
+  assert.deepEqual(area, { x: 210, y: 0, width: 480, height: 600 });
+  assert.deepEqual(cropSettings(area, 900, 600, 480), { cropX: 50, cropY: 50, cropZoom: 100 });
 });
 
-test('offset stays inside the photo however far the finger goes', () => {
-  assert.equal(panPercent(50, 9999, 400, 300), 0);
-  assert.equal(panPercent(50, -9999, 400, 300), 100);
-  const quarter = panRange(400, 300) * 0.25;
-  assert.ok(Math.abs(panPercent(40, -quarter, 400, 300) - 65) < 1e-9);
+test('moving the crop is bounded on both axes without resizing', () => {
+  const start = { x: 50, y: 50, width: 400, height: 200 };
+  assert.deepEqual(moveCrop(start, -500, 500, 600, 400), { x: 0, y: 200, width: 400, height: 200 });
 });
 
-test('a wider zoom gives a longer pan range for the same view', () => {
-  assert.ok(panRange(400, 300) > panRange(400, 200));
-  assert.equal(Math.round(panRange(300, 300)), 200);
+test('dragging a crop corner preserves ratio and opposite corner', () => {
+  const start = { x: 100, y: 100, width: 300, height: 200 };
+  assert.deepEqual(resizeCrop(start, 150, 100, 'nw', 600, 400, 600), {x: 200,y: 500 / 3,width: 200,height: 400 / 3});
+  assert.deepEqual(resizeCrop(start, -60, -40, 'se', 600, 400, 600), { x: 100, y: 100, width: 240, height: 160 });
 });
 
-test('pinch clamps inside the zoom limits and ignores a broken scale', () => {
-  assert.equal(pinchZoom(100, 2), 200);
-  assert.equal(pinchZoom(100, 9), ZOOM_MAX);
-  assert.equal(pinchZoom(200, 0.1), ZOOM_MIN);
-  assert.equal(pinchZoom(150, Number.NaN), 150);
-  assert.equal(pinchZoom(150, 0), 150);
-  assert.equal(pinchZoom(undefined, 1), ZOOM_MIN);
+test('resizing stops at the photo edge and the existing maximum zoom', () => {
+  const start = { x: 100, y: 100, width: 300, height: 200 };
+  assert.deepEqual(resizeCrop(start, 900, 900, 'se', 600, 400, 600), { x: 100, y: 100, width: 450, height: 300 });
+  const smallest = resizeCrop(start, -900, -900, 'se', 600, 400, 600);
+  assert.equal(smallest.width, 200);
+  assert.equal(cropSettings(smallest, 600, 400, 600).cropZoom, 300);
 });

@@ -19,10 +19,10 @@ Mobile first. One photograph, one settings sheet, one floating dock.
 - **Asal** (compare with the unframed photo) sits in the dock rather than next to the frame chips: it is a view state, and it reports `aria-pressed` like any other toggle. It used to read "Sebelum", which looked like a fourth frame preset.
 - **Tetapan** opens the sheet and carries `aria-expanded`; the dock item shows the same translucent bubble when the sheet is open.
 - **Batch** borrows the review grid when two or more photos are queued and opens the file picker otherwise. Its badge shows the real queue count, never a placeholder.
-- **Frame chips** stay under the top bar in one segmented capsule, one tap to switch, because the frame is the most changed setting in the app.
-- **Tetapan** lands on three essentials: Nisbah, Ketebalan and frame colour. **Lanjutan** collapses everything else (corners, blur, identity, camera, export options, batch, storage), so the sheet opens at roughly 480 px instead of a 2300 px scroll.
-- The sheet **parks above the dock** instead of sliding under it: `bottom: calc(var(--dock-h) + 16px + env(safe-area-inset-bottom))`. The two surfaces never occlude each other, and the preview above the sheet stays visible.
-- The sheet can be **swiped down from the grabber**. The drag writes one custom property (`--sheet-drag`), so release continues into the same 0.38s curve the open transition uses and nothing jumps.
+- **Frame chips** sit below the photo. The active frame and aspect ratio use the amber accent.
+- **Tetapan** lands on three essentials: Nisbah, Ketebalan and frame colour. **Lanjutan** collapses everything else (corners, blur, identity, camera, export options, batch, storage), so the sheet keeps the essential controls easy to find.
+- On mobile, the inspector takes a bounded portion of the editor above the dock. The remaining space resizes the canvas so the edited photo stays visible.
+- The sheet can be swiped down from the grabber or closed from its header. Long control groups scroll inside the sheet.
 - Below 1000 px that panel is a bottom sheet; from 1000 px up it docks as a right-hand column (`grid-template-columns: minmax(0,1fr) var(--panel-w)`), loses the grabber, the close button and the dock's Tetapan slot, and no longer takes the pointer away from the preview. Same DOM, same engine state.
 
 The photo stepper (`1 / 7`, arrows, Tutup) only appears for two or more photos and sits above the dock. A single photo keeps the plain editor. No favourites list, no tool strip. No second path to the same setting: the dock disc is the only export action, and the export section only holds format, size and quality.
@@ -34,7 +34,7 @@ The floating capsule dock, the raised centre action and the translucent bubble b
 
 ## Crop
 
-Crop is direct manipulation on the canvas: drag to move the photograph, pinch to zoom, reset from the settings sheet. No axis sliders. The gesture writes the same `cropX`, `cropY`, `cropZoom` values the renderer reads, so preview and export cannot disagree.
+Pangkas opens the source photo with a grid and four resize handles. Move the crop rectangle by dragging or with arrow keys. A zoom slider and aspect ratio picker support touch and keyboard. Apply commits the same crop rectangle used by preview and export.
 
 ## Apple-derived rules
 

@@ -26,6 +26,12 @@
 
   <main class="studio" id="editor">
     <section class="preview-panel" aria-label="Pratonton">
+      <div class="preview-stage" id="drop-zone">
+        <div class="canvas-wrap"><canvas id="preview" width="1200" height="850" role="img" aria-label="Pratonton foto dengan bingkai"></canvas></div>
+        <p class="drop-overlay" aria-hidden="true">Lepas untuk buka</p>
+        <span id="zoom-badge" class="zoom-badge" hidden></span>
+      </div>
+      <div class="preview-caption"><span id="photo-name"></span><span id="dimensions"></span></div>
       <div class="preview-toolbar">
         <div class="frame-switch" id="frame-switch" role="group" aria-label="Bingkai">
           <button type="button" data-frame="soft" aria-pressed="true">Soft Frame</button>
@@ -33,12 +39,12 @@
           <button type="button" data-frame="white" aria-pressed="false">Gallery White</button>
         </div>
       </div>
-      <div class="preview-stage" id="drop-zone">
-        <div class="canvas-wrap"><canvas id="preview" width="1200" height="850" role="img" aria-label="Pratonton foto dengan bingkai"></canvas></div>
-        <p class="drop-overlay" aria-hidden="true">Lepas untuk buka</p>
-        <span id="zoom-badge" class="zoom-badge" hidden></span>
-      </div>
-      <div class="preview-caption"><span id="photo-name"></span><span id="dimensions"></span></div>
+      <nav id="batch-focus-bar" class="batch-focus-bar" aria-label="Navigasi batch" hidden>
+        <button id="batch-prev" type="button" aria-label="Foto sebelumnya">‹</button>
+        <div class="batch-focus-detail"><b id="batch-focus-count">1 / 1</b><span id="batch-focus-name"></span></div>
+        <button id="batch-next" type="button" aria-label="Foto seterusnya">›</button>
+        <button id="batch-exit" type="button" aria-label="Tutup">Tutup</button>
+      </nav>
     </section>
 
     <aside class="sheet inspector" id="settings-sheet" aria-label="Tetapan">
@@ -54,11 +60,9 @@
       <form id="settings" autocomplete="off">
         <fieldset class="settings-section" data-section="bingkai">
           <legend>Bingkai</legend>
-          <div class="crop-hint">
-            <button type="button" id="reset-crop" class="text-button">Reset crop</button>
-          </div>
-          <label class="field-label" for="ratio">Nisbah</label>
-          <select id="ratio" name="ratio">
+          <p class="field-label" id="ratio-label">Nisbah</p>
+          <div id="ratio-options" class="ratio-options" role="group" aria-labelledby="ratio-label"></div>
+          <select id="ratio" name="ratio" hidden>
             <option value="original">Asal</option>
             <option value="3:2">3:2</option>
             <option value="4:3">4:3</option>
@@ -71,6 +75,8 @@
           </select>
           <div class="range-field" data-control="padding"><label for="padding">Ketebalan <output for="padding" id="padding-value"></output></label><input id="padding" name="padding" type="range" min="2" max="14" step="0.5"></div>
         </fieldset>
+
+        <button type="button" class="crop-launch" id="open-crop" aria-haspopup="dialog">Pangkas foto</button>
 
         <details class="settings-group" id="advanced">
           <summary>Lanjutan</summary>
@@ -201,16 +207,39 @@
     </button>
   </nav>
 
-  <nav id="batch-focus-bar" class="batch-focus-bar" aria-label="Navigasi batch" hidden>
-    <button id="batch-prev" type="button" aria-label="Foto sebelumnya">‹</button>
-    <div class="batch-focus-detail"><b id="batch-focus-count">1 / 1</b><span id="batch-focus-name"></span></div>
-    <button id="batch-next" type="button" aria-label="Foto seterusnya">›</button>
-    <button id="batch-exit" type="button" aria-label="Tutup">Tutup</button>
-  </nav>
 
   <input id="photo-input" type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.avif,.heic,.heif,.hif,.arw,.cr2,.cr3,.nef,.nrw,.dng,.raf,.rw2,.orf,.pef,.srw,.3fr,.iiq,.erf,.raw" hidden>
   <input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <input id="batch-input" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.avif,.heic,.heif,.hif,.arw,.cr2,.cr3,.nef,.nrw,.dng,.raf,.rw2,.orf,.pef,.srw,.3fr,.iiq,.erf,.raw" multiple hidden>
+
+  <dialog id="crop-editor" aria-labelledby="crop-title">
+    <header class="crop-header">
+      <button type="button" class="text-button" id="crop-cancel">Batal</button>
+      <h2 id="crop-title">Pangkas foto</h2>
+      <button type="button" class="pill pill-strong" id="crop-apply">Guna</button>
+    </header>
+    <div class="crop-stage">
+      <div class="crop-surface">
+        <canvas aria-label="Foto asal" role="img"></canvas>
+        <div class="crop-selection" tabindex="0" role="group" aria-label="Kawasan pangkas" aria-describedby="crop-help">
+          <span class="crop-handle" data-corner="nw" aria-hidden="true"></span>
+          <span class="crop-handle" data-corner="ne" aria-hidden="true"></span>
+          <span class="crop-handle" data-corner="sw" aria-hidden="true"></span>
+          <span class="crop-handle" data-corner="se" aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+    <footer class="crop-footer">
+      <p id="crop-help">Seret bucu untuk ubah saiz. Seret kotak atau guna kekunci anak panah untuk alih.</p>
+      <div class="crop-options">
+        <label for="crop-ratio">Nisbah</label>
+        <select id="crop-ratio"></select>
+        <label for="crop-zoom">Zum</label>
+        <input id="crop-zoom" type="range" min="100" max="300" step="1" value="100">
+        <button type="button" id="reset-crop" class="text-button">Reset</button>
+      </div>
+    </footer>
+  </dialog>
 
   <dialog id="clear-dialog">
     <h2>Padam simpanan?</h2>

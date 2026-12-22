@@ -48,7 +48,7 @@ function syncSurfaces() {
   const picking = body.classList.contains('v3-picking');
   const docked = desktop.matches;
   inspector.inert = picking || (!docked && !sheetOpen);
-  document.querySelector('.preview-panel').inert = picking || (!docked && sheetOpen);
+  document.querySelector('.preview-panel').inert = picking;
   document.querySelector('.topbar').inert = picking;
   document.querySelector('.dock').inert = picking;
   document.dispatchEvent(new Event('studio:view'));
@@ -60,7 +60,6 @@ globalThis.syncStudioSurfaces = syncSurfaces;
 
 $('settings-toggle').addEventListener('click', toggleSheet);
 $('sheet-close').addEventListener('click', closeSheet);
-$('reset-crop').addEventListener('click', () => api()?.resetCrop());
 
 /* Dock batch slot: with two or more photos it opens the review grid that unified.js owns,
    otherwise it opens the batch file picker. The badge is the count, and only when it is real. */
@@ -73,14 +72,6 @@ function syncDockBatch() {
   if (queued) dockBadge.textContent = String(count);
   dockBatch.setAttribute('aria-label', queued ? `Batch, ${count} foto` : 'Batch');
 }
-dockBatch.addEventListener('click', () => {
-  const manage = $('v3-manage');
-  if (manage && !manage.hidden) {
-    manage.click();
-    return;
-  }
-  $('batch-input').click();
-});
 document.addEventListener('framelabs:selection', syncDockBatch);
 
 /* Swipe the grabber down to dismiss. The sheet follows the finger 1:1 and the release
@@ -120,9 +111,38 @@ grabber?.addEventListener('pointerup', event => {
 grabber?.addEventListener('pointercancel', () => endDrag(false));
 
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || body.classList.contains('v3-picking')) return;
+  if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   if (body.classList.contains('sheet-open')) closeSheet();
 });
+
+const ratioSelect = $('ratio');
+const ratioOptions = Array.from(ratioSelect.options, option => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.value = option.value;
+  const shape = document.createElement('span');
+  shape.className = 'ratio-shape';
+  shape.setAttribute('aria-hidden', 'true');
+  const [w, h] = option.value === 'original' ? [4, 3] : option.value.split(':').map(Number);
+  const scale = 16 / Math.max(w, h);
+  shape.style.setProperty('--ratio-width', (w * scale) + 'px');
+  shape.style.setProperty('--ratio-height', (h * scale) + 'px');
+  button.append(shape, option.textContent);
+  button.addEventListener('click', () => {
+    ratioSelect.value = option.value;
+    ratioSelect.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  $('ratio-options').append(button);
+  return button;
+});
+function refreshRatio() {
+  for (const button of ratioOptions) {
+    button.setAttribute('aria-pressed', String(button.value === ratioSelect.value));
+  }
+}
+document.addEventListener('editor:settings', refreshRatio);
+document.addEventListener('framelabs:edited', refreshRatio);
+refreshRatio();
 
 // Frame swatches replace a plain colour field for the frame templates.
 const frameSection = form.querySelector('[data-section="bingkai"]');
@@ -130,7 +150,7 @@ const framePalette = document.createElement('div');
 framePalette.id = 'frame-palette';
 framePalette.className = 'frame-palette';
 framePalette.innerHTML = '<p class="palette-label">Warna bingkai</p><div class="palette-list" role="group" aria-label="Warna bingkai"></div>';
-frameSection.insertBefore(framePalette, frameSection.querySelector('.crop-hint').nextSibling);
+frameSection.insertBefore(framePalette, frameSection.querySelector('[data-control="padding"]'));
 
 const frameVariant = document.createElement('select');
 frameVariant.id = 'frameVariant';

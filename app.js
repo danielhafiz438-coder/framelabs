@@ -6,7 +6,7 @@ import { openPhoto } from './image-io.js';
 import { selectionEntry, moveEntry, settingsForPhoto } from './selection.js';
 import { previewSize, createIdlePainter } from './preview.js';
 import { BATCH_LIMIT, BATCH_INPUT_LIMIT, BATCH_OUTPUT_LIMIT, validatePhotoFile, outputName } from './batch.js';
-import { createCropGesture, pinchZoom } from './crop.js';
+import { createCropEditor } from './crop.js';
 
 const $ = id => document.getElementById(id);
 const form=$('settings'), preview=$('preview');
@@ -15,7 +15,7 @@ const projectStore=createProjectStore(browserStorage);
 let saved=null;
 try {saved=projectStore.restore();} catch { /* Private browsing can deny storage; the editor still works in memory. */ }
 let template=saved?.template||'soft', styles=saved?.styles||freshStyles();
-let photo=null, logo=null, photoData=saved?.photo||null, logoData=saved?.logo||null;
+let photo=null, demoPhoto=null, demoBlocked=false, logo=null, photoData=saved?.photo||null, logoData=saved?.logo||null;
 let photoName=saved?.photoName||'', exifFound=saved?.exifFound||false;
 let comparing=false, busy=false, saveTimer, frame=0, exportURL=null, heavyPreviewTimer=0,zipAbortController=null;
 const brandLogos={};
@@ -33,10 +33,16 @@ function message(text) {
   clearTimeout(message.timer);message.timer=setTimeout(()=>{status.hidden=true;},2600);
 }
 function error(text) {$('error').textContent=text;$('error').hidden=!text;}
+function canExportPhoto() {
+  return !busy && Boolean(batchFocus || (photo && (photo !== demoPhoto || !demoBlocked)));
+}
+function syncExportButton() {
+  $('download').disabled = !canExportPhoto();
+}
 function setBusy(value) {
   busy=value;
   if(value)batchFocusRequest++;
-  for(const id of ['download','upload-top','upload-logo','clear-storage','reset','compare','remove-logo','batch-select','dock-batch']) if($(id))$(id).disabled=value;
+  for(const id of ['upload-top','upload-logo','open-crop','clear-storage','reset','compare','remove-logo','batch-select','dock-batch']) if($(id))$(id).disabled=value;
   for(const fieldset of form.querySelectorAll('fieldset'))fieldset.disabled=value;
   for(const button of document.querySelectorAll('[data-template]'))button.disabled=value;
   for(const chip of document.querySelectorAll('[data-frame]'))chip.disabled=value;
@@ -48,6 +54,7 @@ function setBusy(value) {
   document.dispatchEvent(new CustomEvent('framelabs:busy',{detail:value}));
   for(const id of ['batch-prev','batch-next','batch-exit']) $(id).disabled=value;
   if(batchFocus)updateBatchFocusBar();
+  syncExportButton();
   $('preview').setAttribute('aria-busy',String(value));
   document.dispatchEvent(new CustomEvent('editor:busy',{detail:value}));
   if(!value)ensureBatchThumbnails();
@@ -163,7 +170,7 @@ function renderPreview() {
   preview.setAttribute('aria-label',comparing?'Foto asal tanpa bingkai':label);
   const source=batchFocus?{width:batchFocus.item.sourceWidth,height:batchFocus.item.sourceHeight}:img;
   const size=dimensions(source,settings);$('dimensions').textContent=`${size.width} × ${size.height} px`;
-  $('photo-name').textContent=batchFocus?(batchQueue.length>1?`${batchFocus.index+1}/${batchQueue.length} ${batchFocus.item.file.name}`:batchFocus.item.file.name):photoName;
+  $('photo-name').textContent=batchFocus?(batchQueue.length>1?`${batchFocus.index+1}/${batchQueue.length} ${batchFocus.item.file.name}`:batchFocus.item.file.name):photo===demoPhoto?'Foto contoh':photoName;
 }
 
 function update() {
@@ -237,13 +244,13 @@ $('compare').addEventListener('click',()=>{comparing=!comparing;$('compare').set
 $('reset').addEventListener('click',()=>{styles[template]={...style(),...STYLE_DEFAULTS[template],textSize:100,ratio:'original'};syncForm();update(true);queueSave();discardExport();scheduleBatchThumbPaint();message('Reset');});
 async function useDemo(save=true,preserveMetadata=false) {
   if(batchFocus)closeBatchFocus();
-  const next=await loadImage('./assets/demo-coast.jpg');photo=next;photoData=null;photoName='';exifFound=false;
+  const next=await loadImage('./assets/demo-coast.jpg');photo=demoPhoto=next;demoBlocked=false;photoData=null;photoName='';exifFound=false;
   if(!preserveMetadata)for(const key of Object.keys(styles))for(const field of ['brand','camera','focal','aperture','shutter','iso'])styles[key][field]=DEFAULTS[field];
   comparing=false;$('compare').setAttribute('aria-pressed','false');
   syncForm();renderPreview();discardExport();if(save)persist();
 }
 async function download() {
-  if(!photo||busy)return;
+  if(!canExportPhoto())return;
   error('');setBusy(true);message('Menyiapkan…');
   try {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -289,13 +296,14 @@ function updateBatchFocusBar(){
   const topCount=document.querySelector('.studio-counter');if(topCount)topCount.textContent=`${index+1}/${batchQueue.length}`;
   $('batch-focus-count').textContent=`${index+1} / ${batchQueue.length}`;
   $('batch-focus-name').textContent=batchFocus.item.file.name;
-  $('batch-prev').disabled=busy||index===0;
-  $('batch-next').disabled=busy||index===batchQueue.length-1;
+  $('batch-prev').disabled=busy||!batchQueue.slice(0,index).some(item=>!item.previewError);
+  $('batch-next').disabled=busy||!batchQueue.slice(index+1).some(item=>!item.previewError);
   $('batch-exit').disabled=busy;
 }
 function closeBatchFocus(){
   batchFocusRequest++;
   batchFocus=null;
+  syncExportButton();
   document.dispatchEvent(new Event('framelabs:focus'));
   syncForm();
   const topCount=document.querySelector('.studio-counter');if(topCount)topCount.textContent='1/1';
@@ -367,7 +375,7 @@ function drawBatchGallery(){
     const caption=document.createElement('span');caption.className='batch-preview-name';caption.textContent=item.file.name;
     const no=document.createElement('span');no.className='batch-preview-index';no.textContent=`Gambar ${index+1}`;
     card.append(media,caption,no);item.card=card;
-    card.addEventListener('click',()=>focusBatchPhoto(item));
+    card.addEventListener('click',()=>focusBatchPhoto(item.id));
     gallery.append(card);paintBatchThumbnail(item);
   });
   updateBatchThumbStatus();
@@ -385,11 +393,8 @@ function ensureBatchThumbnails(){
         if(batchQueue.includes(item)){
           paintBatchThumbnail(item);updateBatchThumbStatus();
         }
-      }catch(err){
-        if(batchQueue.includes(item)){
-          item.previewError=String(err.message||'Format tidak disokong');
-          paintBatchThumbnail(item);updateBatchThumbStatus();
-        }
+      }catch{
+        if(batchQueue.includes(item))paintBatchThumbnail(item);
       }finally{
         item.previewLoading=false;
       }
@@ -403,7 +408,10 @@ function ensureBatchThumbnails(){
 }
 async function getBatchPreview(item){
   if(!item.previewTask){item.previewTask=previewDecode.then(async()=>{
-    if(!batchQueue.includes(item))throw new Error('Foto telah dikeluarkan daripada batch.');
+    if(!batchQueue.includes(item)){
+      item.previewTask=null;
+      throw new Error('Foto telah dikeluarkan daripada batch.');
+    }
     const loaded=await openPhoto(item.file);
     try{
       const small=smallCanvas(loaded.img,512);
@@ -413,31 +421,61 @@ async function getBatchPreview(item){
       document.dispatchEvent(new CustomEvent('framelabs:preview-ready',{detail:{id:item.id}}));
       return small;
     }finally{URL.revokeObjectURL(loaded.url);loaded.img.removeAttribute('src');}
+  }).catch(err=>{
+    if(item.previewTask){
+      item.previewError=String(err.message||'Format tidak disokong');
+      item.status='Gagal: '+item.previewError;
+      if(item.state)item.state.textContent=item.status;
+      document.dispatchEvent(new CustomEvent('framelabs:preview-ready',{detail:{id:item.id}}));
+      updateBatchThumbStatus();
+      if(batchFocus)updateBatchFocusBar();
+    }
+    throw err;
   });previewDecode=item.previewTask.catch(()=>{});}
   return item.previewTask;
 }
-async function focusBatchPhoto(item){
-  if(busy||!batchQueue.includes(item))return;
+async function focusBatchPhoto(id, direction=0) {
+  const index=batchQueue.findIndex(item=>item.id===id);
+  if(busy||index<0)return false;
   const request=++batchFocusRequest;
-  $('batch-preview-status').textContent='Membuka preview besar…';
-  try{
-    const img=await getBatchPreview(item);
-    if(request!==batchFocusRequest||!batchQueue.includes(item))return;
+  const candidates=direction>0?batchQueue.slice(index)
+    :direction<0?batchQueue.slice(0,index+1).reverse():[batchQueue[index]];
+  let failed=null;
+  for(const item of candidates) {
+    let img;
+    try {
+      img=await getBatchPreview(item);
+    } catch (err) {
+      if(request!==batchFocusRequest||!batchQueue.includes(item))return false;
+      failed=item;
+      if(!direction)error(item.file.name+': '+(err.message||'Foto tidak dapat dibuka.'));
+      continue;
+    }
+    if(request!==batchFocusRequest||!batchQueue.includes(item))return false;
     batchFocus={item,img,index:batchQueue.indexOf(item)};
-    document.dispatchEvent(new CustomEvent('framelabs:focus',{detail:{id:item.id,index:batchFocus.index}}));
+    comparing=false;
+    $('compare').setAttribute('aria-pressed','false');
+    updateBatchFocusBar();
     syncForm();
-    comparing=false;$('compare').setAttribute('aria-pressed','false');
-    updateBatchFocusBar();update();discardExport();paintBatchThumbnails();savePhotoCopy(item);
-    if(document.body.classList.contains('sheet-open'))$('sheet-close')?.click();
-    message('Semua foto');
-  }catch(e){
-    $('batch-preview-status').textContent='Preview besar gagal: '+String(e.message||'Fail tidak disokong');
-  }finally{
-    updateBatchThumbStatus();
+    syncExportButton();
+    update();
+    discardExport();
+    paintBatchThumbnails();
+    savePhotoCopy(item);
+    error('');
+    if(failed)message(failed.file.name+' dilangkau.');
+    document.dispatchEvent(new CustomEvent('framelabs:focus',{detail:{id:item.id,index:batchFocus.index}}));
+    return true;
   }
+  if(direction&&failed)error(failed.file.name+': Foto ini tidak dapat dibuka.');
+  return false;
 }
-$('batch-prev').addEventListener('click',()=>{if(batchFocus&&batchFocus.index>0)focusBatchPhoto(batchQueue[batchFocus.index-1]);});
-$('batch-next').addEventListener('click',()=>{if(batchFocus&&batchFocus.index<batchQueue.length-1)focusBatchPhoto(batchQueue[batchFocus.index+1]);});
+function stepBatchPhoto(direction) {
+  const next=batchQueue[(batchFocus?.index??0)+direction];
+  return next?focusBatchPhoto(next.id,direction):false;
+}
+$('batch-prev').addEventListener('click',()=>stepBatchPhoto(-1));
+$('batch-next').addEventListener('click',()=>stepBatchPhoto(1));
 $('batch-exit').addEventListener('click',closeBatchFocus);
 
 function drawBatchQueue() {
@@ -456,20 +494,34 @@ function drawBatchQueue() {
   drawBatchGallery();ensureBatchThumbnails();
 }
 function addBatchFiles(files) {
-  if(busy)return;
-  const rejected=[];let total=batchQueue.reduce((sum,item)=>sum+item.file.size,0);
+  if(busy||$('crop-editor').open)return;
+  error('');
+  if(photo===demoPhoto){demoBlocked=true;syncExportButton();}
+  const rejected=[];const added=[];let total=batchQueue.reduce((sum,item)=>sum+item.file.size,0);
   for(const file of files){
     try{
       validatePhotoFile(file);
       if(batchQueue.some(item=>item.file.name===file.name&&item.file.size===file.size&&item.file.lastModified===file.lastModified))continue;
       if(batchQueue.length>=BATCH_LIMIT||total+file.size>BATCH_INPUT_LIMIT)throw new Error('Had 30 foto / 300 MB dicapai.');
-      batchQueue.push(selectionEntry(file,'photo-'+(nextSelectionId++)));total+=file.size;
+      const item=selectionEntry(file,'photo-'+(nextSelectionId++));
+      batchQueue.push(item);added.push(item);total+=file.size;
     }catch(e){rejected.push(`${file.name}: ${e.message}`);}
   }
   discardBatchResult();drawBatchQueue();$('batch-progress').hidden=true;
   document.dispatchEvent(new CustomEvent('framelabs:selection',{detail:{rejected}}));
-  if(batchQueue.length===1&&files.length===1)focusBatchPhoto(batchQueue[0]);
-  $('batch-status').textContent=rejected.length?`${rejected.length} fail ditolak. ${rejected.slice(0,2).join(' ')}`:'Foto dipilih.';
+  const report=rejected.length?`${rejected.length} fail ditolak. ${rejected.slice(0,2).join(' ')}`:'Foto dipilih.';
+  $('batch-status').textContent=report;
+  if(rejected.length&&batchQueue.length<2)error(report);
+  if(batchQueue.length===1&&added.length===1){
+    const [item]=added;
+    focusBatchPhoto(item.id).then(opened=>{
+      if(opened&&rejected.length)message(report);
+      if(opened||!item.previewError||batchQueue.length!==1||batchQueue[0]!==item)return;
+      batchQueue=[];
+      drawBatchQueue();
+      document.dispatchEvent(new Event('framelabs:selection'));
+    });
+  }
 }
 function openBatch() {
   if(busy)return;
@@ -543,31 +595,32 @@ $('confirm-clear').addEventListener('click',async()=>{
   try{await useDemo(false);$('save-state').textContent='Simpanan dipadam';message('Simpanan dipadam.');}catch{error('Muat semula halaman.');}finally{setBusy(false);}
 });
 window.addEventListener('pagehide',()=>{if(saveTimer)persist();});
-const canCrop=()=>Boolean(photo)&&!busy&&!document.body.classList.contains('sheet-open')&&!document.body.classList.contains('gallery-open');
-createCropGesture({
-  element:$('drop-zone'),
-  measure:()=>preview.getBoundingClientRect(),
-  read:()=>({cropX:style().cropX,cropY:style().cropY,cropZoom:style().cropZoom}),
-  write:(next,commit)=>{
-    Object.assign(style(),next);
-    if(comparing){comparing=false;$('compare').setAttribute('aria-pressed','false');}
-    paintZoom();
+const openCropEditor=createCropEditor({dialog:$('crop-editor'),ratios:$('ratio').options});
+$('open-crop').addEventListener('click',()=>{
+  const source=batchFocus?.img||photo;
+  if(!source||busy)return;
+  batchFocusRequest++;
+  const item=batchFocus?.item;
+  const settings=item?effectiveBatchSettings(item):style();
+  const width=item?.sourceWidth||source.naturalWidth||source.width;
+  const height=item?.sourceHeight||source.naturalHeight||source.height;
+  const aspectRatio=ratio=>{
+    const layout=layoutFor(width,height,{...settings,ratio},template);
+    return layout.photoW/layout.photoH;
+  };
+  const raster=source instanceof HTMLCanvasElement?source:smallCanvas(source,1600);
+  const target=item&&editScope==='individual'?item.overrides:style();
+  openCropEditor(raster,settings,aspectRatio,next=>{
+    Object.assign(target,next);
+    comparing=false;
+    $('compare').setAttribute('aria-pressed','false');
+    syncForm();
     update();
-    if(commit)queueSave();
-  },
-  isEnabled:canCrop,
+    queueSave();
+    discardExport();
+    scheduleBatchThumbPaint();
+  });
 });
-// A mouse has no pinch, so the wheel drives the same zoom, and a double tap resets the crop.
-$('drop-zone').addEventListener('wheel',event=>{
-  if(!canCrop())return;
-  event.preventDefault();
-  const zoom=pinchZoom(style().cropZoom,1-Math.max(-120,Math.min(120,event.deltaY))/600);
-  if(zoom===style().cropZoom)return;
-  Object.assign(style(),{cropZoom:zoom});
-  if(comparing){comparing=false;$('compare').setAttribute('aria-pressed','false');}
-  paintZoom();update();queueSave();
-},{passive:false});
-$('drop-zone').addEventListener('dblclick',()=>{if(canCrop())$('reset-crop').click();});
 async function init() {
   setBusy(true);syncForm();
   try {
@@ -590,8 +643,9 @@ globalThis.FrameLabsV3={
   get scope(){return editScope;},
   get template(){return template;},
   setScope(value){editScope=value==='individual'?'individual':'global';syncForm();update();document.dispatchEvent(new Event('framelabs:scope'));},
-  async focus(id){const item=batchQueue.find(entry=>entry.id===id);if(item)await focusBatchPhoto(item);},
-  async step(dir){const next=(batchFocus?.index??0)+dir;if(next>=0&&next<batchQueue.length)await focusBatchPhoto(batchQueue[next]);},
+  focus:focusBatchPhoto,
+  step:stepBatchPhoto,
+  cancelFocus(){batchFocusRequest++;},
   reorder(id,dir){
     const from=batchQueue.findIndex(x=>x.id===id),to=from+dir;
     if(from<0||to<0||to>=batchQueue.length||busy)return;
@@ -617,10 +671,6 @@ globalThis.FrameLabsV3={
   cancelExport(){if(busy)$('batch-cancel').click();},
   resetCurrent(){if(!batchFocus||busy)return;batchFocus.item.overrides={};syncForm();update();scheduleBatchThumbPaint();document.dispatchEvent(new Event('framelabs:edited'));},
   refresh(){syncForm();update();scheduleBatchThumbPaint();},
-  resetCrop(){
-    Object.assign(style(),{cropX:50,cropY:50,cropZoom:100});
-    paintZoom();update();queueSave();document.dispatchEvent(new Event('framelabs:edited'));
-  }
 };
 
 init();
