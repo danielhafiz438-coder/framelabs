@@ -23,19 +23,19 @@ document.querySelector('.preview-panel').append(pill);
 const counter=document.querySelector('.studio-counter');
 const focusBar=$('batch-focus-bar');
 const scopeRow=document.createElement('div');scopeRow.className='v3-scope';
-scopeRow.innerHTML='<div role="group" aria-label="Skop suntingan"><button type="button" id="v3-global" class="active">Semua foto</button><button type="button" id="v3-individual">Foto ini</button></div><button type="button" id="v3-clear-override">Reset foto ini</button>';
+scopeRow.innerHTML='<div class="v3-scope-options" role="group" aria-label="Skop suntingan"><button type="button" id="v3-global" class="active">Semua foto</button><button type="button" id="v3-individual">Foto ini</button></div><p id="v3-scope-hint"></p><button type="button" id="v3-clear-override">Reset foto ini</button>';
 document.querySelector('.inspector-title').after(scopeRow);
 const exportAll=document.createElement('button');exportAll.type='button';exportAll.id='v3-export-all';exportAll.className='button primary full-width';exportAll.textContent='Eksport ZIP';
 document.querySelector('.export-section').append(exportAll);
-const exportReport=document.createElement('div');exportReport.className='v3-export-progress';exportReport.innerHTML='<p id="v3-export-report"></p>';
-document.querySelector('.export-section').append(exportReport);
+const exportReport=document.createElement('div');exportReport.className='v3-export-progress';exportReport.innerHTML='<p id="v3-export-report" role="status"></p>';
 const exportControls=document.createElement('div');exportControls.className='v3-export-controls';exportControls.append($('batch-progress'),$('batch-cancel'),$('batch-result'));
-document.querySelector('.export-section').append(exportControls);
+document.querySelector('.export-section').after(exportReport,exportControls);
 let open=false,lastCommitted=[],lastSelection=0,selectedId=null,navigating=false,peek=false,returnFocus=null,activeAtReview=null;
 
 const available=()=>api.items;
-function show(){
+function show(previousItems=available()){
  if(api.busy)return;
+ lastCommitted=previousItems;
  activeAtReview=api.activeId;
  open=true;peek=false;root.hidden=false;$('v3-peek-screen').hidden=true;
  document.body.classList.add('v3-picking');returnFocus=document.activeElement;
@@ -137,7 +137,7 @@ async function finish(){
  $('v3-finish').disabled=true;
  await api.focus(items[0].id);
  if(api.activeId!==items[0].id){$('v3-finish').disabled=false;return;}
- lastCommitted=[...items];selectedId=items[0].id;
+ selectedId=items[0].id;
  hide();
  render();
 }
@@ -152,7 +152,7 @@ $('v3-add-photos').onclick=()=>$('photo-input').click();
 $('v3-peek').onclick=previewSelected;
 $('v3-peek-back').onclick=()=>{peek=false;$('v3-peek-screen').hidden=true;};
 $('v3-back').onclick=cancel;$('v3-cancel').onclick=cancel;$('v3-finish').onclick=finish;
-pill.onclick=show;
+pill.onclick=()=>show();
 $('v3-global').onclick=()=>api.setScope('global');
 $('v3-individual').onclick=()=>api.setScope('individual');
 $('v3-clear-override').onclick=()=>api.resetCurrent();
@@ -164,16 +164,18 @@ function refreshScope(){
  $('v3-global').setAttribute('aria-pressed',String(!scoped));
  $('v3-individual').setAttribute('aria-pressed',String(scoped));
  $('v3-clear-override').hidden=!scoped;
+ $('v3-scope-hint').textContent=scoped?'Crop dan tetapan ini khusus untuk foto aktif.':'Crop dan tetapan ini dikongsi dalam batch.';
 }
 function syncExport(){
  const txt=$('batch-status').textContent;
  $('v3-export-report').textContent=txt;
- const progress=$('batch-progress');progress.hidden=progress.max<=0;
 }
-document.addEventListener('framelabs:selection',()=>{
+document.addEventListener('framelabs:selection',event=>{
  const size=available().length;
+ if(size<2&&api.scope==='individual')api.setScope('global');
  if(size>lastSelection)selectedId=available()[lastSelection]?.id||selectedId;
- lastSelection=size;render();if(!open&&size>1)show();
+ lastSelection=size;render();
+ if(!open&&size>1&&event.detail?.previousItems&&size>event.detail.previousItems.length)show(event.detail.previousItems);
 });
 document.addEventListener('framelabs:preview-ready',e=>refreshLoadedThumbnail(e.detail.id));
 document.addEventListener('framelabs:focus',()=>{

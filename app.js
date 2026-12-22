@@ -17,7 +17,8 @@ try {saved=projectStore.restore();} catch { /* Private browsing can deny storage
 let template=saved?.template||'soft', styles=saved?.styles||freshStyles();
 let photo=null, logo=null, photoData=saved?.photo||null, logoData=saved?.logo||null;
 let photoName=saved?.photoName||'', exifFound=saved?.exifFound||false;
-let comparing=false, busy=false, saveTimer, frame=0, exportURL=null, heavyPreviewTimer=0,zipAbortController=null;
+let comparing=false, busy=false, saveTimer, frame=0, exportURL=null, heavyPreviewTimer=0;
+let photoSaveGeneration=0;
 const brandLogos={};
 let batchQueue=[], batchURL=null, batchCancelled=false, nextSelectionId=1, editScope='global', globalMetadataOverrides={};
 let batchFocus=null, batchFocusRequest=0, thumbWorker=null, thumbPaintTimer=0;
@@ -73,10 +74,14 @@ function compactPhoto(img) {
 // Store one compact copy per focused photo so a reload within ten minutes can resume.
 async function savePhotoCopy(item){
   if(photoData||item.copySaved||busy)return;
+  const generation=photoSaveGeneration;
   item.copySaved=true;
   try{
     const loaded=await openPhoto(item.file);
-    try{photoData=compactPhoto(loaded.img);persist();}
+    try{
+      if(generation!==photoSaveGeneration||photoData)return;
+      photoData=compactPhoto(loaded.img);persist();
+    }
     finally{loaded.img.removeAttribute('src');URL.revokeObjectURL(loaded.url);}
   }catch{ /* A photo too large to store still exports from memory. */ }
 }
@@ -457,6 +462,7 @@ function drawBatchQueue() {
 }
 function addBatchFiles(files) {
   if(busy)return;
+  const previousItems=[...batchQueue];
   const rejected=[];let total=batchQueue.reduce((sum,item)=>sum+item.file.size,0);
   for(const file of files){
     try{
@@ -467,7 +473,7 @@ function addBatchFiles(files) {
     }catch(e){rejected.push(`${file.name}: ${e.message}`);}
   }
   discardBatchResult();drawBatchQueue();$('batch-progress').hidden=true;
-  document.dispatchEvent(new CustomEvent('framelabs:selection',{detail:{rejected}}));
+  document.dispatchEvent(new CustomEvent('framelabs:selection',{detail:{rejected,previousItems}}));
   if(batchQueue.length===1&&files.length===1)focusBatchPhoto(batchQueue[0]);
   $('batch-status').textContent=rejected.length?`${rejected.length} fail ditolak. ${rejected.slice(0,2).join(' ')}`:'Foto dipilih.';
 }
@@ -479,7 +485,12 @@ $('batch-select').addEventListener('click',openBatch);
 $('batch-input').addEventListener('change',e=>{addBatchFiles(Array.from(e.target.files));e.target.value='';});
 $('batch-clear').addEventListener('click',()=>{if(busy)return;closeBatchFocus();batchQueue=[];discardBatchResult();drawBatchQueue();$('batch-progress').hidden=true;$('batch-status').textContent='';});
 $('batch-metadata').addEventListener('change',()=>{queueSave();scheduleBatchThumbPaint();if(batchFocus){syncForm();update();}});
-$('batch-cancel').addEventListener('click',()=>{batchCancelled=true;zipAbortController?.abort();$('batch-cancel').disabled=true;$('batch-status').textContent='Menghentikan selepas fail semasa…';});
+$('batch-cancel').addEventListener('click',()=>{
+  if(!busy||$('batch-cancel').hidden)return;
+  batchCancelled=true;
+  $('batch-cancel').disabled=true;
+  $('batch-status').textContent='Menghentikan selepas foto semasa…';
+});
 $('batch-run').addEventListener('click',async()=>{
   if(busy||!batchQueue.length)return;
   const settings={...style()},chosen=template,mark=logo,mode=$('batch-metadata').value,entries=[];
@@ -513,21 +524,19 @@ $('batch-run').addEventListener('click',async()=>{
     const pending=batchQueue.length-completed-failed;
     const summary=`${completed} siap, ${failed} gagal, ${pending} belum diproses.`;
     if(!entries.length){$('batch-status').textContent=`${batchCancelled?'Batch dihentikan. ':''}${summary} Tiada ZIP dihasilkan.`;return;}
+    $('batch-cancel').hidden=true;
     $('batch-status').textContent=`${summary} Menyediakan ZIP…`;
     const report=[`FRAMELABS · ${TEMPLATE_NAMES[chosen]}`,`Metadata: ${mode}`,summary,...batchQueue.map(item=>`${item.file.name.replace(/[\r\n]/g,' ')}: ${item.status}`)].join('\n');
     entries.push({name:'batch-report.txt',blob:new Blob([report],{type:'text/plain;charset=utf-8'})});
-    zipAbortController=new AbortController();
     const archive=await createZipResponsive(entries,{
-      signal:zipAbortController.signal,
       onProgress:(done,total)=>{$('batch-status').textContent=`Menyediakan ZIP · ${done}/${total} fail…`;}
     });
-    if(batchCancelled)throw new Error('Eksport dibatalkan.');
     batchURL=URL.createObjectURL(archive);
-    const link=$('batch-result');link.href=batchURL;link.download=`framelabs-${chosen}-batch-${Date.now()}.zip`;link.textContent=`Download ZIP · ${completed} foto (${(archive.size/1024/1024).toFixed(1)} MB)`;link.hidden=false;
+    const link=$('batch-result');link.href=batchURL;link.download=`framelabs-${chosen}-batch-${Date.now()}.zip`;link.textContent=`Muat turun ZIP${batchCancelled?' separa':''} · ${completed} foto (${(archive.size/1024/1024).toFixed(1)} MB)`;link.hidden=false;
     $('batch-status').textContent=`${batchCancelled?'Batch dihentikan. ':''}${summary} ZIP mengandungi hasil yang berjaya dan laporan. Jika download tidak bermula, tekan pautan di bawah.`;
     if(!batchCancelled)link.click();
   }catch(e){$('batch-status').textContent=`ZIP tidak dapat disediakan: ${e.message} Cuba resolusi 2048 px atau batch lebih kecil.`;}
-  finally{zipAbortController=null;setBusy(false);$('batch-cancel').hidden=true;}
+  finally{progress.hidden=true;$('batch-cancel').hidden=true;setBusy(false);}
 });
 let dragDepth=0;
 document.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();dragDepth++;$('drop-zone').classList.add('dragging');});
@@ -539,33 +548,45 @@ $('cancel-clear').addEventListener('click',()=>$('clear-dialog').close());
 $('confirm-clear').addEventListener('click',async()=>{
   clearTimeout(saveTimer);saveTimer=null;error('');
   try{projectStore.clear();}catch{error('Simpanan tidak boleh dipadam.');return;}
+  photoSaveGeneration++;
+  photoData=null;
   $('clear-dialog').close();setBusy(true);styles=freshStyles();template='soft';logo=null;logoData=null;
   try{await useDemo(false);$('save-state').textContent='Simpanan dipadam';message('Simpanan dipadam.');}catch{error('Muat semula halaman.');}finally{setBusy(false);}
 });
 window.addEventListener('pagehide',()=>{if(saveTimer)persist();});
 const canCrop=()=>Boolean(photo)&&!busy&&!document.body.classList.contains('sheet-open')&&!document.body.classList.contains('gallery-open');
+function readCrop(){
+  const {cropX,cropY,cropZoom}=batchFocus&&editScope==='individual'?effectiveBatchSettings(batchFocus.item):style();
+  return {cropX,cropY,cropZoom};
+}
+function writeCrop(next,commit){
+  const individual=batchFocus&&editScope==='individual';
+  Object.assign(individual?batchFocus.item.overrides:style(),next);
+  if(comparing){comparing=false;$('compare').setAttribute('aria-pressed','false');}
+  paintZoom();
+  update();
+  if(commit){
+    if(!individual)queueSave();
+    discardExport();
+    discardBatchResult();
+    scheduleBatchThumbPaint();
+    document.dispatchEvent(new Event('framelabs:edited'));
+  }
+}
 createCropGesture({
   element:$('drop-zone'),
   measure:()=>preview.getBoundingClientRect(),
-  read:()=>({cropX:style().cropX,cropY:style().cropY,cropZoom:style().cropZoom}),
-  write:(next,commit)=>{
-    Object.assign(style(),next);
-    if(comparing){comparing=false;$('compare').setAttribute('aria-pressed','false');}
-    paintZoom();
-    update();
-    if(commit)queueSave();
-  },
+  read:readCrop,
+  write:writeCrop,
   isEnabled:canCrop,
 });
 // A mouse has no pinch, so the wheel drives the same zoom, and a double tap resets the crop.
 $('drop-zone').addEventListener('wheel',event=>{
   if(!canCrop())return;
   event.preventDefault();
-  const zoom=pinchZoom(style().cropZoom,1-Math.max(-120,Math.min(120,event.deltaY))/600);
-  if(zoom===style().cropZoom)return;
-  Object.assign(style(),{cropZoom:zoom});
-  if(comparing){comparing=false;$('compare').setAttribute('aria-pressed','false');}
-  paintZoom();update();queueSave();
+  const {cropZoom}=readCrop();
+  const zoom=pinchZoom(cropZoom,1-Math.max(-120,Math.min(120,event.deltaY))/600);
+  if(zoom!==cropZoom)writeCrop({cropZoom:zoom},true);
 },{passive:false});
 $('drop-zone').addEventListener('dblclick',()=>{if(canCrop())$('reset-crop').click();});
 async function init() {
@@ -615,11 +636,10 @@ globalThis.FrameLabsV3={
   async ensure(id){const item=batchQueue.find(x=>x.id===id);if(item)await getBatchPreview(item);},
   exportAll(){if(batchQueue.length&&!busy)$('batch-run').click();},
   cancelExport(){if(busy)$('batch-cancel').click();},
-  resetCurrent(){if(!batchFocus||busy)return;batchFocus.item.overrides={};syncForm();update();scheduleBatchThumbPaint();document.dispatchEvent(new Event('framelabs:edited'));},
+  resetCurrent(){if(!batchFocus||busy)return;batchFocus.item.overrides={};syncForm();update();discardExport();discardBatchResult();scheduleBatchThumbPaint();document.dispatchEvent(new Event('framelabs:edited'));},
   refresh(){syncForm();update();scheduleBatchThumbPaint();},
   resetCrop(){
-    Object.assign(style(),{cropX:50,cropY:50,cropZoom:100});
-    paintZoom();update();queueSave();document.dispatchEvent(new Event('framelabs:edited'));
+    if(!busy)writeCrop({cropX:50,cropY:50,cropZoom:100},true);
   }
 };
 

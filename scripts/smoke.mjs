@@ -123,7 +123,7 @@ try{
 
   // The focused photo is copied to storage, and that copy carries a ten minute deadline.
   await page.waitForFunction(()=>/Salinan sementara · \d+:\d{2}$/.test(document.querySelector('#save-state').textContent),undefined,{timeout:10000});
-  const deadline=Number((await stored()).photoExpiresAt);
+  const deadline=await page.evaluate(()=>JSON.parse(localStorage.getItem('framelabs.project.v1.photo')).expiresAt);
   const remaining=deadline-Date.now();
   assert.ok(remaining>9*60*1000&&remaining<=10*60*1000,`deadline should be about ten minutes, got ${remaining}`);
   await page.screenshot({path:'artifacts/v3-editor.png'});
@@ -167,18 +167,24 @@ try{
   },undefined,{timeout:6000});
   assert.equal(await page.locator('#zoom-badge').isVisible(),false,'Badge hides at 100 percent');
 
-  // Per-photo overrides stay isolated, and Cancel discards them.
+  // Per-photo overrides stay isolated, including wheel zoom and reset.
   await page.locator('#settings-toggle').click();
   await openAdvanced();
   await page.locator('#v3-individual').click();
   await page.locator('#caption').fill('Special food shot');
   await page.waitForFunction(()=>window.FrameLabsV3.items[window.FrameLabsV3.activeIndex].overrides.caption==='Special food shot');
+  await page.locator('#sheet-close').click();
+  await page.locator('#drop-zone').dispatchEvent('wheel',{deltaY:-120});
+  assert.equal(await activeZoom(),100,'Individual zoom leaves the global crop unchanged');
+  assert.deepEqual(await page.evaluate(()=>window.FrameLabsV3.items.slice(0,2).map(i=>i.overrides.cropZoom??100)),[120,100]);
+  await page.locator('#settings-toggle').click();
   await page.locator('#reset-crop').click();
   await page.waitForFunction(()=>{
     const t=window.FrameLabsV3.template;
     return Number(JSON.parse(localStorage.getItem('framelabs.project.v1')||'{}').styles?.[t]?.cropZoom)===100;
   },undefined,{timeout:6000});
   assert.equal(await activeZoom(),100,'Reset crop restores the frame');
+  assert.equal(await page.evaluate(()=>window.FrameLabsV3.items[0].overrides.cropZoom),100);
   await page.locator('#v3-global').click();
 
   // Export one PNG from the top bar, then the ZIP from the sheet.
@@ -192,6 +198,27 @@ try{
   await page.locator('#v3-export-all').click();
   const zip=await zipPromise;
   assert.ok(zip.suggestedFilename().endsWith('.zip'));
+  await page.evaluate(()=>{
+    const native=HTMLCanvasElement.prototype.toBlob;
+    let encodes=0;
+    HTMLCanvasElement.prototype.toBlob=function(callback,...options){
+      if(++encodes===2){
+        HTMLCanvasElement.prototype.toBlob=native;
+        window.resumeBatchEncode=()=>native.call(this,callback,...options);
+        return;
+      }
+      return native.call(this,callback,...options);
+    };
+  });
+  await page.locator('#v3-export-all').click();
+  await page.waitForFunction(()=>typeof window.resumeBatchEncode==='function',undefined,{timeout:8000});
+  await page.locator('#batch-cancel').click();
+  await page.evaluate(()=>window.resumeBatchEncode());
+  await page.locator('#batch-result').waitFor({state:'visible'});
+  assert.match(await page.locator('#batch-result').textContent(),/ZIP separa/);
+  const partialZip=page.waitForEvent('download');
+  await page.locator('#batch-result').click();
+  assert.ok((await partialZip).suggestedFilename().endsWith('.zip'));
   await page.screenshot({path:'artifacts/v3-export.png'});
   await page.locator('#sheet-close').click();
 
@@ -203,6 +230,10 @@ try{
   await page.waitForFunction(()=>!document.body.classList.contains('v3-picking'));
   assert.equal(await page.locator('#batch-focus-bar').isHidden(),true,'A single photo gets no 1/1 stepper bar');
   assert.equal(await page.evaluate(()=>document.querySelector('#photo-name').textContent.includes('/')),false,'No 1/1 prefix on the caption');
+  await page.locator('#photo-input').setInputFiles([{name:'added.png',mimeType:'image/png',buffer:files[1].buffer}]);
+  await page.locator('#v3-cancel').click();
+  assert.deepEqual(await page.evaluate(()=>window.FrameLabsV3.items.map(item=>item.file.name)),['single.png']);
+  assert.equal(await page.evaluate(()=>window.FrameLabsV3.activeIndex),0);
 
   // RAW preview still comes from the embedded JPEG, on a worker.
   const rawWorker=await page.evaluate(async()=>{
@@ -225,16 +256,39 @@ try{
 
   // An expired photo copy is deleted on the next load, settings stay.
   await page.evaluate(()=>{
-    const rec=JSON.parse(localStorage.getItem('framelabs.project.v1'));
-    rec.photoExpiresAt=Date.now()-1000;
-    localStorage.setItem('framelabs.project.v1',JSON.stringify(rec));
-    localStorage.setItem('framelabs.project.v1.photo','data:image/jpeg;base64,AAAA');
+    localStorage.setItem('framelabs.project.v1.photo',JSON.stringify({data:'data:image/jpeg;base64,AAAA',expiresAt:Date.now()-1000}));
   });
   await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.documentElement.dataset.ready==='true');
   assert.equal(await page.evaluate(()=>localStorage.getItem('framelabs.project.v1.photo')),null,'Expired copy is purged');
-  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('framelabs.project.v1')).photoExpiresAt),null);
+  assert.ok(await stored(),'Settings remain available after expiration');
 
+  // Hold the second decode (the autosave copy) until after Clear completes.
+  await page.evaluate(()=>{
+    const src=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+    let blobLoads=0;
+    Object.defineProperty(HTMLImageElement.prototype,'src',{
+      ...src,
+      set(value){
+        if(value.startsWith('blob:')&&++blobLoads===2){
+          window.resumePhotoCopy=()=>new Promise(resolve=>{
+            this.addEventListener('load',resolve,{once:true});
+            src.set.call(this,value);
+          });
+          return;
+        }
+        src.set.call(this,value);
+      },
+    });
+  });
+  await page.locator('#photo-input').setInputFiles([{name:'clear-race.png',mimeType:'image/png',buffer:files[0].buffer}]);
+  await page.waitForFunction(()=>typeof window.resumePhotoCopy==='function');
+  await page.evaluate(()=>document.querySelector('#clear-storage').click());
+  await page.locator('#confirm-clear').click();
+  await page.waitForFunction(()=>!window.FrameLabsV3.busy);
+  await page.evaluate(()=>window.resumePhotoCopy());
+  assert.equal(await page.evaluate(()=>localStorage.getItem('framelabs.project.v1.photo')),null,'A pending decode cannot restore the deleted photo');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('framelabs.project.v1')),null);
 
   // The same markup adapts: inspector docked on desktop, sheet on tablet and phone.
   const desktopPage=await browser.newPage({viewport:{width:1440,height:900}});
@@ -254,6 +308,7 @@ try{
   assert.ok(desktopPreview>500,`Preview keeps a usable width on desktop, got ${desktopPreview}`);
   assert.equal(await desktopPage.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0,'No horizontal overflow on desktop');
   await desktopPage.screenshot({path:'artifacts/v3-desktop.png'});
+  await desktopPage.close();
 
   const tabletPage=await browser.newPage({viewport:{width:820,height:1180},hasTouch:true,isMobile:true});
   tabletPage.on('pageerror',e=>errors.push('tablet: '+e.message));
@@ -266,10 +321,10 @@ try{
   assert.equal(await tabletPage.locator('.preview-panel').evaluate(el=>el.inert),true,'An open sheet takes the pointer');
   assert.equal(await tabletPage.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0,'No horizontal overflow on tablet');
   await tabletPage.screenshot({path:'artifacts/v3-tablet.png'});
-  await desktopPage.close();await tabletPage.close();
+  await tabletPage.close();
 
   assert.deepEqual(errors,[]);
-  console.log('PASS v3.8 one frame switcher, a five slot dock with the export disc in the middle, a short sheet that parks above it, and ten minute photo copies');
+  console.log('PASS editor smoke on phone, desktop and tablet, including photo expiry, clear during decode, individual crop, selection cancel and partial ZIP');
 }finally{
   await page.close();await browser.close();server.kill('SIGTERM');
 }

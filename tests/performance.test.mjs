@@ -23,16 +23,38 @@ test('autosave writes compact settings without reserializing photo strings',()=>
  store.clear();
  assert.equal(db.map.size,0);
 });
-test('older v1 project with embedded photo is migrated on first save',()=>{
+test('older v1 project drops an undated embedded copy but keeps settings',()=>{
  const db=fakeStorage();
  const photo='data:image/jpeg;base64,AAAA';
  const old={version:1,template:'soft',styles:freshStyles(),photo,logo:null};
  db.setItem(STORAGE_KEY,JSON.stringify(old));
  const store=createProjectStore(db);
- assert.equal(store.restore().photo,photo);
- assert.equal(store.save(old),'full');
- assert.equal(db.getItem(STORAGE_KEY+'.photo'),photo);
+ assert.equal(store.restore().photo,null);
+ assert.equal(db.getItem(STORAGE_KEY+'.photo'),null);
  assert.equal(JSON.parse(db.getItem(STORAGE_KEY)).photo,null);
+});
+test('older dated copies keep their original deadline during migration',()=>{
+ const db=fakeStorage(),photo='data:image/jpeg;base64,AAAA';
+ db.setItem(STORAGE_KEY,JSON.stringify({version:1,template:'soft',photoExpiresAt:3000}));
+ db.setItem(STORAGE_KEY+'.photo',photo);
+ const store=createProjectStore(db,()=>2000);
+ assert.equal(store.restore().photo,photo);
+ assert.deepEqual(JSON.parse(db.getItem(STORAGE_KEY+'.photo')),{data:photo,expiresAt:3000});
+});
+test('settings saved from a second tab cannot erase the photo deadline',()=>{
+ const db=fakeStorage(),photo='data:image/jpeg;base64,AAAA';
+ let clock=1000;
+ const first=createProjectStore(db,()=>clock), second=createProjectStore(db,()=>clock);
+ const settings={version:1,template:'soft',styles:freshStyles(),photo:null,logo:null};
+ first.save(settings);
+ const earlier=second.restore();
+ first.save({...settings,photo});
+ second.save({...earlier,template:'white'});
+ clock+=600000;
+ const restored=createProjectStore(db,()=>clock).restore();
+ assert.equal(restored.photo,null);
+ assert.equal(restored.template,'white');
+ assert.equal(db.getItem(STORAGE_KEY+'.photo'),null);
 });
 test('bad image storage entries are rejected when restoring',()=>{
  const db=fakeStorage();db.setItem(STORAGE_KEY,JSON.stringify({version:1,template:'soft'}));
@@ -61,13 +83,12 @@ test('stored photo copy is deleted ten minutes after it was saved',()=>{
  const store=createProjectStore(db,()=>clock);
  assert.equal(store.save({version:1,template:'soft',styles:freshStyles(),photo,logo:null}),'full');
  assert.equal(store.photoExpiresAt,1000+600000);
- assert.equal(db.getItem(STORAGE_KEY+'.photo'),photo);
+ assert.deepEqual(JSON.parse(db.getItem(STORAGE_KEY+'.photo')),{data:photo,expiresAt:1000+600000});
  clock=1000+599999;
  assert.equal(createProjectStore(db,()=>clock).restore().photo,photo);
  clock=1000+600000;
  assert.equal(createProjectStore(db,()=>clock).restore().photo,null);
  assert.equal(db.getItem(STORAGE_KEY+'.photo'),null);
- assert.equal(JSON.parse(db.getItem(STORAGE_KEY)).photoExpiresAt,null);
 });
 test('settings survive the photo deletion and a new photo starts a new clock',()=>{
  const db=fakeStorage();
@@ -104,5 +125,4 @@ test('clearPhoto removes the stored image but keeps the settings record',()=>{
  store.clearPhoto();
  assert.equal(db.getItem(STORAGE_KEY+'.photo'),null);
  assert.equal(JSON.parse(db.getItem(STORAGE_KEY)).template,'soft');
- assert.equal(JSON.parse(db.getItem(STORAGE_KEY)).photoExpiresAt,null);
 });

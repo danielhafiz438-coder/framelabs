@@ -13,17 +13,17 @@ export function createProjectStore(storage, now = () => Date.now()) {
   const photoKey = `${STORAGE_KEY}.photo`;
   const logoKey = `${STORAGE_KEY}.logo`;
   let lastPhoto = null;
+  let lastPhotoRecord = null;
   let lastLogo = null;
   let expiresAt = null;
 
   const dropPhoto = () => {
-    try { storage.removeItem(photoKey); } catch { /* Nothing stored, nothing to remove. */ }
+    if (lastPhotoRecord !== null && storage.getItem(photoKey) === lastPhotoRecord) {
+      storage.removeItem(photoKey);
+    }
     lastPhoto = null;
+    lastPhotoRecord = null;
     expiresAt = null;
-    try {
-      const record = JSON.parse(storage.getItem(STORAGE_KEY));
-      if (record && typeof record === 'object') storage.setItem(STORAGE_KEY, JSON.stringify({ ...record, photoExpiresAt: null }));
-    } catch { /* A missing or broken settings record needs no repair. */ }
   };
 
   return {
@@ -32,17 +32,35 @@ export function createProjectStore(storage, now = () => Date.now()) {
     restore() {
       const raw = storage.getItem(STORAGE_KEY);
       const saved = parseProject(raw);
-      if (!saved) return null;
-      let stamp = 0;
-      try { stamp = Number(JSON.parse(raw).photoExpiresAt); } catch { /* Older records carry no deadline. */ }
-      expiresAt = Number.isFinite(stamp) && stamp > 0 ? stamp : null;
-      lastPhoto = storage.getItem(photoKey);
-      lastLogo = storage.getItem(logoKey);
-      if (lastPhoto !== null) {
-        const fresh = !expiresAt || now() < expiresAt;
-        if (fresh && isImage(lastPhoto, PHOTO_MAX)) saved.photo = lastPhoto;
-        else { dropPhoto(); saved.photo = null; }
+      lastPhotoRecord = storage.getItem(photoKey);
+      let copy = null;
+      if (lastPhotoRecord !== null) {
+        if (isImage(lastPhotoRecord, PHOTO_MAX)) {
+          // Preserve the original deadline when migrating a dated v1 copy.
+          copy = { data: lastPhotoRecord, expiresAt: saved ? JSON.parse(raw).photoExpiresAt : null };
+        } else {
+          try { copy = JSON.parse(lastPhotoRecord); } catch { /* Invalid copy. */ }
+        }
       }
+      const time = now();
+      if (isImage(copy?.data, PHOTO_MAX) && Number.isFinite(copy.expiresAt) &&
+          copy.expiresAt > time && copy.expiresAt <= time + PHOTO_TTL_MS) {
+        lastPhoto = copy.data;
+        expiresAt = copy.expiresAt;
+        if (lastPhotoRecord === copy.data) {
+          const migrated = JSON.stringify(copy);
+          storage.setItem(photoKey, migrated);
+          lastPhotoRecord = migrated;
+        }
+      } else dropPhoto();
+      if (!saved) return null;
+      const oldSettings = JSON.parse(raw);
+      if (oldSettings.photo != null || Object.hasOwn(oldSettings, 'photoExpiresAt')) {
+        delete oldSettings.photoExpiresAt;
+        storage.setItem(STORAGE_KEY, JSON.stringify({ ...oldSettings, photo: null }));
+      }
+      saved.photo = lastPhoto;
+      lastLogo = storage.getItem(logoKey);
       if (lastLogo !== null) saved.logo = isImage(lastLogo, LOGO_MAX) ? lastLogo : null;
       return saved;
     },
@@ -53,10 +71,13 @@ export function createProjectStore(storage, now = () => Date.now()) {
         if (project.photo == null) dropPhoto();
         else {
           try {
-            storage.setItem(photoKey, project.photo);
+            const deadline = now() + PHOTO_TTL_MS;
+            const record = JSON.stringify({ data: project.photo, expiresAt: deadline });
+            storage.setItem(photoKey, record);
             lastPhoto = project.photo;
-            expiresAt = now() + PHOTO_TTL_MS;
-          } catch { assetsSaved = false; lastPhoto = null; expiresAt = null; }
+            lastPhotoRecord = record;
+            expiresAt = deadline;
+          } catch { assetsSaved = false; }
         }
       }
       if (project.logo !== lastLogo) {
@@ -66,7 +87,7 @@ export function createProjectStore(storage, now = () => Date.now()) {
           lastLogo = project.logo;
         } catch { assetsSaved = false; }
       }
-      const record = { ...project, photo: null, logo: null, photoExpiresAt: lastPhoto ? expiresAt : null };
+      const record = { ...project, version: 1, photo: null, logo: null };
       try { storage.setItem(STORAGE_KEY, JSON.stringify(record)); }
       catch { return 'unavailable'; }
       return assetsSaved ? 'full' : 'settings';
@@ -77,6 +98,7 @@ export function createProjectStore(storage, now = () => Date.now()) {
     clear() {
       for (const key of [STORAGE_KEY, photoKey, logoKey]) storage.removeItem(key);
       lastPhoto = null;
+      lastPhotoRecord = null;
       lastLogo = null;
       expiresAt = null;
     },

@@ -47,14 +47,17 @@ body.v3-picking{overflow:hidden}
    wires up, so the review grid keeps one owner and the dock can borrow it. */
 .v3-manage{position:fixed;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .v3-manage[hidden]{display:none!important}
-.v3-scope{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--hairline)}
-.v3-scope>div{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--surface-2)}
-.v3-scope button{min-height:32px;padding:0 12px;border-radius:8px;font-size:13px;color:var(--muted)}
+.v3-scope{margin:4px 0 12px;padding:10px;border:1px solid var(--hairline);border-radius:12px}
+.v3-scope-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.v3-scope button{min-height:44px;padding:0 8px;border-radius:8px;background:var(--surface-2);font-size:13px;color:var(--text)}
 .v3-scope button.active{background:rgba(255,255,255,.10);color:var(--text);font-weight:600}
-.v3-scope #v3-clear-override{font-size:12px;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+#v3-scope-hint{margin:8px 0 0;color:var(--muted);font-size:13px;line-height:1.4}
+.v3-scope #v3-clear-override{margin-top:4px;background:transparent;text-decoration:underline;text-underline-offset:3px}
 #v3-export-all{background:var(--accent);border-color:transparent;color:var(--accent-ink)}
 #v3-export-report{margin:6px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
 .v3-export-controls{display:flex;flex-direction:column;gap:8px;padding:6px 0}
+.v3-export-controls:not(:has(> :not([hidden]))){display:none}
+.v3-export-controls :is(button,a){min-height:44px}
 
 /* Direction cue when the batch moves between photos */
 .canvas-wrap.v3-enter-forward{animation:v3-forward .24s var(--ease) both}
